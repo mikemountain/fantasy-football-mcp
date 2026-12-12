@@ -1,0 +1,20 @@
+# SQLite databases and WAL/SHM sidecars
+data/*.db*
+
+# Build outputs
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Go test and coverage artifacts
+*.test
+*.out
+coverage.*
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
