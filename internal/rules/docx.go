@@ -53,15 +53,28 @@ func readDocument(path string) (string, error) {
 	return "", errors.New("no " + documentPart + " (not a Word document?)")
 }
 
+// paragraph is one open w:p. Paragraphs nest when a text box (w:txbxContent)
+// sits inside a paragraph; the nested blocks follow their paragraph's own block.
+type paragraph struct {
+	text    strings.Builder
+	heading int      // # count, 0 for body text
+	nested  []string // blocks of paragraphs inside this one, in document order
+}
+
 // markdown streams document.xml and renders each w:p as one markdown block.
 func markdown(r io.Reader) (string, error) {
 	dec := xml.NewDecoder(r)
 	var (
-		blocks  []string
-		para    strings.Builder
-		heading int  // # count for the current paragraph, 0 for body text
-		inText  bool // inside a w:t
+		blocks []string
+		open   []*paragraph // open w:p elements, innermost last
+		inText bool         // inside a w:t
 	)
+	current := func() *paragraph {
+		if len(open) == 0 {
+			return nil
+		}
+		return open[len(open)-1]
+	}
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -75,18 +88,24 @@ func markdown(r io.Reader) (string, error) {
 			if t.Name.Space != wordNS {
 				continue
 			}
+			p := current()
 			switch t.Name.Local {
 			case "p":
-				para.Reset()
-				heading = 0
+				open = append(open, &paragraph{})
 			case "pStyle":
-				heading = headingLevel(attr(t, "val"))
+				if p != nil {
+					p.heading = headingLevel(attr(t, "val"))
+				}
 			case "t":
 				inText = true
 			case "tab":
-				para.WriteByte('\t')
+				if p != nil {
+					p.text.WriteByte('\t')
+				}
 			case "br":
-				para.WriteByte('\n')
+				if p != nil {
+					p.text.WriteByte('\n')
+				}
 			}
 		case xml.EndElement:
 			if t.Name.Space != wordNS {
@@ -96,18 +115,27 @@ func markdown(r io.Reader) (string, error) {
 			case "t":
 				inText = false
 			case "p":
-				text := strings.TrimSpace(para.String())
-				if text == "" {
+				p := current()
+				if p == nil {
 					continue
 				}
-				if heading > 0 {
-					text = strings.Repeat("#", heading) + " " + text
+				open = open[:len(open)-1]
+				out := p.nested
+				if text := strings.TrimSpace(p.text.String()); text != "" {
+					if p.heading > 0 {
+						text = strings.Repeat("#", p.heading) + " " + text
+					}
+					out = append([]string{text}, out...)
 				}
-				blocks = append(blocks, text)
+				if parent := current(); parent != nil {
+					parent.nested = append(parent.nested, out...)
+				} else {
+					blocks = append(blocks, out...)
+				}
 			}
 		case xml.CharData:
-			if inText {
-				para.Write(t)
+			if p := current(); inText && p != nil {
+				p.text.Write(t)
 			}
 		}
 	}
