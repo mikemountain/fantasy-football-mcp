@@ -144,6 +144,6 @@ real client through the SDK's in-memory transports and call tools by name.
 
 [`eval/questions.md`](eval/questions.md) has each question from the fixture's EXPECTED block, the
 tool chain used, and the answer from a manual client run against the real `data/league.db`. It also
-lists where the tools fall short today: no single call finds the league's biggest margin,
-`points_left_on_table` ranks by career total rather than per game, and keeper and waiver
-questions are waiting on stretch tickets S1 and S2.
+lists where the tools fall short today: no single call finds the league's biggest margin, and
+keeper and waiver questions are waiting on stretch tickets S1 and S2. (`points_left_on_table`
+used to rank by career total; Bug 1 made it per game.)
