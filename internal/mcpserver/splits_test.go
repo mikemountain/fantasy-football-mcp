@@ -232,6 +232,8 @@ func TestQueryGameSplitsInvalidInput(t *testing.T) {
 		{"ambiguous manager", map[string]any{"manager": "Da"}, []string{"Daniel", "Dave"}},
 		{"bad after_result", map[string]any{"manager": "Michael", "after_result": "X"}, []string{"after_result"}},
 		{"unknown opponent", map[string]any{"manager": "Michael", "opponent": "Zed"}, []string{"Zed"}},
+		// "Mike" is an alias of Michael: a manager never plays themself, so this is bad input, not 0-0.
+		{"opponent is the manager", map[string]any{"manager": "Michael", "opponent": "Mike"}, []string{"same"}},
 		{"non-positive max_margin", map[string]any{"manager": "Michael", "max_margin": 0}, []string{"max_margin"}},
 		{"season_from after season_to", map[string]any{"manager": "Michael", "season_from": 2026, "season_to": 2025}, []string{"season_from"}},
 	}
