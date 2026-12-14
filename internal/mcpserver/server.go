@@ -30,5 +30,6 @@ const queryTimeout = 2 * time.Second
 func New(deps Deps) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
 	registerResolveManager(s, deps.Repo)
+	registerQueryGameSplits(s, deps.Repo)
 	return s
 }

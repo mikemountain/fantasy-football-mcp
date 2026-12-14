@@ -1,6 +1,8 @@
 // Package stats holds pure functions over league game data. No I/O.
 package stats
 
+import "math"
+
 // Game is one game from one manager's point of view.
 type Game struct {
 	Season       int
@@ -18,8 +20,8 @@ type SplitFilter struct {
 	SeasonFrom  int
 	SeasonTo    int
 	Week        int
-	Scope       string  // regular, playoffs (winners bracket) or all
-	AfterResult string  // W or L: the result of the previous game in the same season
+	Scope       string // regular, playoffs (winners bracket) or all
+	AfterResult string // W or L: the result of the previous game in the same season
 	OpponentID  string
 	MaxMargin   float64 // keep games with |PF-PA| < MaxMargin
 }
@@ -36,14 +38,86 @@ type Split struct {
 	Matched []Game
 }
 
-// Splits filters games and aggregates the matches.
-// Not implemented yet (TASKS.md ticket 3, red checkpoint).
+// Splits filters games and aggregates the matches. games must be in play order
+// (season, then week). Only completed games (W, L, T) count; PENDING and BYE never do.
+// "Previous game" for AfterResult is the game before it in the same season among
+// the completed games in scope.
 func Splits(games []Game, f SplitFilter) Split {
-	return Split{}
+	var s Split
+	prevSeason, prevResult := 0, ""
+	for _, g := range games {
+		if !isCompleted(g.Result) || !inScope(g.GameType, f.Scope) {
+			continue
+		}
+		previous := ""
+		if g.Season == prevSeason {
+			previous = prevResult
+		}
+		prevSeason, prevResult = g.Season, g.Result
+
+		if !matches(g, previous, f) {
+			continue
+		}
+		s.Matched = append(s.Matched, g)
+		s.Games++
+		s.AvgPF += g.PF
+		s.AvgPA += g.PA
+		switch g.Result {
+		case "W":
+			s.Wins++
+		case "L":
+			s.Losses++
+		case "T":
+			s.Ties++
+		}
+	}
+	if s.Games > 0 {
+		n := float64(s.Games)
+		s.WinPct = (float64(s.Wins) + 0.5*float64(s.Ties)) / n
+		s.AvgPF /= n
+		s.AvgPA /= n
+	}
+	return s
 }
 
-// Cap returns at most n games and whether any were dropped.
-// Not implemented yet (TASKS.md ticket 3, red checkpoint).
+func matches(g Game, previous string, f SplitFilter) bool {
+	switch {
+	case f.SeasonFrom != 0 && g.Season < f.SeasonFrom,
+		f.SeasonTo != 0 && g.Season > f.SeasonTo,
+		f.Week != 0 && g.Week != f.Week,
+		f.OpponentID != "" && g.OpponentID != f.OpponentID,
+		f.MaxMargin != 0 && math.Abs(g.PF-g.PA) >= f.MaxMargin,
+		f.AfterResult != "" && previous != f.AfterResult:
+		return false
+	}
+	return true
+}
+
+func isCompleted(result string) bool {
+	return result == "W" || result == "L" || result == "T"
+}
+
+// inScope applies the scope convention of analytics.gameScopeSQLCondition:
+// playoffs is the winners bracket only; all adds losers bracket and consolation.
+func inScope(gameType, scope string) bool {
+	switch scope {
+	case "playoffs":
+		return gameType == "winners_bracket"
+	case "all":
+		switch gameType {
+		case "regular", "winners_bracket", "losers_bracket", "consolation":
+			return true
+		}
+		return false
+	default:
+		return gameType == "regular"
+	}
+}
+
+// Cap returns at most the first n games and whether any were dropped.
 func Cap(games []Game, n int) ([]Game, bool) {
-	return nil, false
+	if len(games) <= n {
+		return games, false
+	}
+	return games[:n], true
 }

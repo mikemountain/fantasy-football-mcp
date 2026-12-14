@@ -627,6 +627,25 @@ const (
 		ORDER BY l.season ASC, twp.week ASC, twp.roster_id ASC
 	`
 
+	// Manager game log (games.go)
+	selectManagerGamesSQL = `
+		SELECT
+			l.season,
+			tw.week,
+			tw.game_type,
+			COALESCE(tw.opponent_manager_id, ''),
+			COALESCE(om.canonical_name, ''),
+			tw.result,
+			tw.effective_points,
+			COALESCE(tw.opponent_points, 0)
+		FROM team_weeks tw
+		JOIN leagues l ON l.league_id = tw.league_id
+		LEFT JOIN managers om ON om.manager_id = tw.opponent_manager_id
+		WHERE tw.manager_id = ?
+		  AND l.is_supplemental = 0
+		ORDER BY l.season ASC, tw.week ASC, tw.league_id ASC, tw.roster_id ASC
+	`
+
 	// Transactions & FAAB (transactions_faab.go)
 	selectTransactionsSQL = `
 		SELECT
