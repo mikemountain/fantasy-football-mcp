@@ -10,6 +10,9 @@ import (
 // Name is the server name reported to MCP clients during initialization.
 const Name = "ffmcp"
 
+// Version is the server version reported to MCP clients.
+const Version = "0.1.0"
+
 // Deps holds what the server's handlers need.
 type Deps struct {
 	// Repo answers league queries. Used by tools from TASKS.md ticket 2 on.
@@ -18,8 +21,8 @@ type Deps struct {
 	ConstitutionPath string
 }
 
-// New returns the ffmcp MCP server.
-// TODO(ticket 0 [red]): stub; the [green] commit sets the real name.
+// New returns the ffmcp MCP server. It registers no tools yet.
 func New(deps Deps) *mcp.Server {
-	return mcp.NewServer(&mcp.Implementation{Name: "todo"}, nil)
+	_ = deps // wired now so later tickets only add registrations
+	return mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
 }
