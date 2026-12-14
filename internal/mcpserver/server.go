@@ -26,7 +26,7 @@ type Deps struct {
 // queryTimeout bounds the database work of one tool call.
 const queryTimeout = 2 * time.Second
 
-// New returns the ffmcp MCP server with its tools registered.
+// New returns the ffmcp MCP server with its tools, resources and prompts registered.
 func New(deps Deps) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
 	registerResolveManager(s, deps.Repo)
@@ -34,5 +34,10 @@ func New(deps Deps) *mcp.Server {
 	registerGetHeadToHead(s, deps.Repo)
 	registerGetLeaderboard(s, deps.Repo)
 	registerSeasonsResource(s, deps.Repo)
+	// The constitution is optional: without the file, its resource and prompt are absent.
+	if constitutionAvailable(deps.ConstitutionPath) {
+		registerConstitutionResource(s, deps.ConstitutionPath)
+		registerRulesQuestionPrompt(s, deps.ConstitutionPath)
+	}
 	return s
 }

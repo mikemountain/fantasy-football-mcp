@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"ffmcp/internal/analytics"
 
@@ -130,4 +131,32 @@ func latestCompletedWeek(ctx context.Context, repo *analytics.Repository) (*seas
 		}
 	}
 	return latest, nil
+}
+
+const constitutionURI = "league://constitution"
+
+const constitutionDescription = `The league constitution as markdown: Word headings become # headings, body paragraphs
+follow in document order. Read it for any question about league rules, keepers, dues, deadlines or disputes.
+Example: "What is the keeper deadline?"`
+
+// constitutionAvailable reports whether path names an existing regular file.
+func constitutionAvailable(path string) bool {
+	if path == "" {
+		return false
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// registerConstitutionResource adds the league://constitution resource backed by the .docx at path.
+func registerConstitutionResource(s *mcp.Server, path string) {
+	s.AddResource(&mcp.Resource{
+		URI: constitutionURI, Name: "constitution", Title: "League constitution",
+		MIMEType: "text/markdown", Description: constitutionDescription,
+	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		// Stub for the [red] commit.
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+			URI: req.Params.URI, MIMEType: "text/markdown",
+		}}}, nil
+	})
 }

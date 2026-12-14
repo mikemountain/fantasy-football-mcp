@@ -1,11 +1,19 @@
 package mcpserver_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"ffmcp/internal/analytics"
+	"ffmcp/internal/mcpserver"
+	"ffmcp/internal/testutil"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -151,5 +159,190 @@ func TestSeasonsResourceUnknownURI(t *testing.T) {
 	}
 	if _, err := readResource(t, cs, seasonsURI); err != nil {
 		t.Errorf("ReadResource(%s) after a bad URI: %v", seasonsURI, err)
+	}
+}
+
+const constitutionURI = "league://constitution"
+
+// constitutionXML is a tiny word/document.xml: two headings, two body paragraphs,
+// one of them split across runs.
+const constitutionXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+	`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Article IV Keepers</w:t></w:r></w:p>` +
+	`<w:p><w:r><w:t xml:space="preserve">Each team may keep </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>one</w:t></w:r>` +
+	`<w:r><w:t xml:space="preserve"> player.</w:t></w:r></w:p>` +
+	`<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Section 4.2 Deadlines</w:t></w:r></w:p>` +
+	`<w:p><w:r><w:t>Keepers are due before the draft.</w:t></w:r></w:p>` +
+	`</w:body></w:document>`
+
+// constitutionMD is constitutionXML as markdown: Heading1 -> "#", Heading2 -> "##",
+// runs joined, blocks separated by a blank line.
+const constitutionMD = "# Article IV Keepers\n\n" +
+	"Each team may keep one player.\n\n" +
+	"## Section 4.2 Deadlines\n\n" +
+	"Keepers are due before the draft.\n"
+
+// writeFile writes data to a fresh temp file and returns its path.
+func writeFile(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	return path
+}
+
+// writeDocx builds a .docx in memory whose word/document.xml is documentXML and
+// writes it to a temp file.
+func writeDocx(t *testing.T, documentXML string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatalf("zip create: %v", err)
+	}
+	if _, err := w.Write([]byte(documentXML)); err != nil {
+		t.Fatalf("zip write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+	return writeFile(t, "constitution.docx", buf.Bytes())
+}
+
+// connectWithConstitution is connectFixture with Deps.ConstitutionPath set.
+func connectWithConstitution(t *testing.T, path string) *mcp.ClientSession {
+	t.Helper()
+	repo, err := analytics.New(testutil.OpenFixture(t), "")
+	if err != nil {
+		t.Fatalf("analytics.New: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	t.Cleanup(cancel)
+
+	serverT, clientT := mcp.NewInMemoryTransports()
+	ss, err := mcpserver.New(mcpserver.Deps{Repo: repo, ConstitutionPath: path}).Connect(ctx, serverT, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	cs, err := client.Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// listedResource returns the listed resource with uri, or nil.
+func listedResource(t *testing.T, cs *mcp.ClientSession, uri string) *mcp.Resource {
+	t.Helper()
+	res, err := cs.ListResources(t.Context(), &mcp.ListResourcesParams{})
+	if err != nil {
+		t.Fatalf("ListResources: %v", err)
+	}
+	if i := slices.IndexFunc(res.Resources, func(r *mcp.Resource) bool { return r.URI == uri }); i >= 0 {
+		return res.Resources[i]
+	}
+	return nil
+}
+
+// listedPrompt returns the listed prompt called name, or nil.
+func listedPrompt(t *testing.T, cs *mcp.ClientSession, name string) *mcp.Prompt {
+	t.Helper()
+	res, err := cs.ListPrompts(t.Context(), &mcp.ListPromptsParams{})
+	if err != nil {
+		t.Fatalf("ListPrompts: %v", err)
+	}
+	if i := slices.IndexFunc(res.Prompts, func(p *mcp.Prompt) bool { return p.Name == name }); i >= 0 {
+		return res.Prompts[i]
+	}
+	return nil
+}
+
+// Definition of done: listed as markdown, with an example question in the description.
+func TestConstitutionResourceListed(t *testing.T) {
+	cs := connectWithConstitution(t, writeDocx(t, constitutionXML))
+
+	r := listedResource(t, cs, constitutionURI)
+	if r == nil {
+		t.Fatalf("%s is not registered", constitutionURI)
+	}
+	if r.MIMEType != "text/markdown" {
+		t.Errorf("MIMEType = %q, want text/markdown", r.MIMEType)
+	}
+	if !strings.Contains(r.Description, "Example:") {
+		t.Errorf("description %q has no \"Example:\"", r.Description)
+	}
+}
+
+// Headings are preserved as markdown headings and body text comes through whole.
+func TestConstitutionResourceRead(t *testing.T) {
+	cs := connectWithConstitution(t, writeDocx(t, constitutionXML))
+
+	res, err := readResource(t, cs, constitutionURI)
+	if err != nil {
+		t.Fatalf("ReadResource(%s): %v", constitutionURI, err)
+	}
+	if len(res.Contents) != 1 {
+		t.Fatalf("got %d contents, want 1", len(res.Contents))
+	}
+	c := res.Contents[0]
+	if c.URI != constitutionURI || c.MIMEType != "text/markdown" {
+		t.Errorf("content URI/MIMEType = %q/%q, want %q/text/markdown", c.URI, c.MIMEType, constitutionURI)
+	}
+	if c.Text != constitutionMD {
+		t.Errorf("text =\n%q\nwant\n%q", c.Text, constitutionMD)
+	}
+}
+
+// No constitution, or a path that doesn't exist: the resource and the prompt are
+// absent, and the rest of the server still works.
+func TestConstitutionResourceAbsent(t *testing.T) {
+	tests := []struct {
+		name string
+		path func(t *testing.T) string
+	}{
+		{"no flag", func(*testing.T) string { return "" }},
+		{"missing file", func(t *testing.T) string { return filepath.Join(t.TempDir(), "missing.docx") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := connectWithConstitution(t, tt.path(t))
+
+			if r := listedResource(t, cs, constitutionURI); r != nil {
+				t.Errorf("%s is listed, want absent", constitutionURI)
+			}
+			if r := listedResource(t, cs, seasonsURI); r == nil {
+				t.Errorf("%s is not listed; the server should still serve it", seasonsURI)
+			}
+			if _, err := readResource(t, cs, constitutionURI); err == nil {
+				t.Errorf("ReadResource(%s) succeeded, want a not-found error", constitutionURI)
+			}
+			if p := listedPrompt(t, cs, rulesQuestion); p != nil {
+				t.Errorf("prompt %s is listed without a constitution, want absent", rulesQuestion)
+			}
+		})
+	}
+}
+
+// A corrupt file is an error on read, not a panic, and the session keeps serving.
+func TestConstitutionResourceCorrupt(t *testing.T) {
+	cs := connectWithConstitution(t, writeFile(t, "constitution.docx", []byte("not a docx")))
+
+	if r := listedResource(t, cs, constitutionURI); r == nil {
+		t.Fatalf("%s is not listed; the file exists", constitutionURI)
+	}
+	if _, err := readResource(t, cs, constitutionURI); err == nil {
+		t.Error("ReadResource of a corrupt constitution succeeded, want an error")
+	}
+	if _, err := getPrompt(t, cs, rulesQuestion, map[string]string{"question": "Can a team keep two players?"}); err == nil {
+		t.Errorf("GetPrompt(%s) with a corrupt constitution succeeded, want an error", rulesQuestion)
+	}
+	if _, err := readResource(t, cs, seasonsURI); err != nil {
+		t.Errorf("ReadResource(%s) after a corrupt read: %v", seasonsURI, err)
 	}
 }
