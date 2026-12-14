@@ -109,15 +109,15 @@ func TestLeaderboard(t *testing.T) {
 			want: []string{"1 Amy 110.000", "1 Zed 110.000", "3 Bob 100.000"},
 		},
 		{
-			// ppg is shown to 2 dp: 101.2351 and 101.2349 both read 101.23, so they share
+			// ppg is shown to 2 dp: 101.2349 and 101.2301 both read 101.23, so they share
 			// rank 1 and are listed by name. Values stay unrounded (rowKeys shows 3 dp).
 			name: "values equal at the shown precision share a rank",
 			managers: []stats.ManagerHistory{
-				mgr("Bob", season(2025, 1, 0, 0, 101.2351, 101.2351)),
-				mgr("Ann", season(2025, 1, 0, 0, 101.2349, 101.2349)),
+				mgr("Bob", season(2025, 1, 0, 0, 101.2349, 101.2349)),
+				mgr("Ann", season(2025, 1, 0, 0, 101.2301, 101.2301)),
 			},
 			opts: stats.LeaderboardOptions{Metric: "ppg"},
-			want: []string{"1 Ann 101.235", "1 Bob 101.235"},
+			want: []string{"1 Ann 101.230", "1 Bob 101.235"},
 		},
 		{
 			// One row per manager: their best season. Bob's two 310 seasons tie: the earlier is reported.

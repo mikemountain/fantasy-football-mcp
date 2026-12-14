@@ -131,7 +131,7 @@ func registerGetLeaderboard(s *mcp.Server, repo *analytics.Repository, timeout t
 			for _, r := range rows {
 				row := leaderboardRow{
 					Rank: r.Rank, ManagerID: r.ManagerID, Manager: r.Name,
-					Value: roundLeaderboardValue(opts.Metric, r.Value),
+					Value: stats.RoundValue(opts.Metric, r.Value),
 					Wins:  r.Wins, Losses: r.Losses, Ties: r.Ties, Games: r.Games,
 					Season: r.Season, SeasonsCounted: r.SeasonsCounted,
 				}
@@ -224,14 +224,4 @@ func loadManagerHistories(ctx context.Context, repo *analytics.Repository, withG
 		histories = append(histories, h)
 	}
 	return histories, nil
-}
-
-// roundLeaderboardValue rounds percentages to 3 dp and points to 2 dp; luck and counts are whole.
-func roundLeaderboardValue(metric string, v float64) float64 {
-	switch metric {
-	case "win_pct", "close_game_win_pct":
-		return round(v, 3)
-	default:
-		return round(v, 2)
-	}
 }

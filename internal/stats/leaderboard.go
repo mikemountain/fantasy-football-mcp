@@ -95,8 +95,19 @@ func Leaderboard(managers []ManagerHistory, o LeaderboardOptions) ([]Leaderboard
 	default:
 		return nil, fmt.Errorf("unknown metric %q: use one of %s", o.Metric, strings.Join(Metrics, ", "))
 	}
-	rankRows(rows, LowerIsBetter(o.Metric))
+	rankRows(rows, o.Metric)
 	return rows, nil
+}
+
+// RoundValue rounds a metric value to the precision tools show it at:
+// percentages to 3 dp, points to 2 dp (luck and counts are already whole).
+// Ranking uses the same precision, so values that read the same share a rank.
+func RoundValue(metric string, v float64) float64 {
+	p := 100.0
+	if metric == "win_pct" || metric == "close_game_win_pct" {
+		p = 1000.0
+	}
+	return math.Round(v*p) / p
 }
 
 // seasonTotalRows sums each manager's in-range seasons for ppg, win_pct and points_left_on_table.
@@ -279,14 +290,17 @@ func winPct(wins, ties, games int) float64 {
 	return (float64(wins) + 0.5*float64(ties)) / float64(games)
 }
 
-// rankRows sorts rows best first and assigns competition ranks (1, 1, 3).
-func rankRows(rows []LeaderboardRow, ascending bool) {
+// rankRows sorts rows best first and assigns competition ranks (1, 1, 3),
+// comparing values at the precision RoundValue shows them.
+func rankRows(rows []LeaderboardRow, metric string) {
+	ascending := LowerIsBetter(metric)
+	shown := func(r LeaderboardRow) float64 { return RoundValue(metric, r.Value) }
 	slices.SortStableFunc(rows, func(a, b LeaderboardRow) int {
-		if math.Abs(a.Value-b.Value) > valueTolerance {
+		if av, bv := shown(a), shown(b); math.Abs(av-bv) > valueTolerance {
 			if ascending {
-				return cmp.Compare(a.Value, b.Value)
+				return cmp.Compare(av, bv)
 			}
-			return cmp.Compare(b.Value, a.Value)
+			return cmp.Compare(bv, av)
 		}
 		if c := cmp.Compare(a.Name, b.Name); c != 0 {
 			return c
@@ -294,7 +308,7 @@ func rankRows(rows []LeaderboardRow, ascending bool) {
 		return cmp.Compare(a.ManagerID, b.ManagerID)
 	})
 	for i := range rows {
-		if i > 0 && math.Abs(rows[i].Value-rows[i-1].Value) <= valueTolerance {
+		if i > 0 && math.Abs(shown(rows[i])-shown(rows[i-1])) <= valueTolerance {
 			rows[i].Rank = rows[i-1].Rank
 		} else {
 			rows[i].Rank = i + 1
