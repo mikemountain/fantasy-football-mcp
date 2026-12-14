@@ -72,14 +72,14 @@ lowest PPG. Luck is the sum over seasons of PF rank minus regular-season finish 
 ## 6. Who sets the best and worst lineups (points left on the table)?
 **Tool chain:** `get_leaderboard(metric: "points_left_on_table", limit: 13)`
 
-**Answer from the tool:** Best is **joecarrigan, 544.26**. Worst is **bruncola, 1639.02**.
+**Answer:** Best is **BigTuna1, 12.17 points left per game** (1168.10 over 96 games), then aj4
+12.26 and dirkpboom 12.66 (55 games). Worst is **bruncola, 17.07 per game** (1639.02 over 96).
+joecarrigan is 5th at 13.27 (544.26 over 41 games).
 
-⚠️ **Caveat:** the metric is a career **total**, not a per-game rate. joecarrigan (41 games) and
-dirkpboom (55) rank 1st and 2nd mostly because they played fewer games than everyone else (96).
-Per game, the order changes: BigTuna1 12.17, aj4 12.26, dirkpboom 12.66, FlavaFarv 13.16,
-joecarrigan 13.27 … bruncola 17.07 is still worst. The fixture couldn't catch this because every
-fixture manager played 6 games. This is a **follow-up**: rank by per-game value, or report both.
-I didn't fix it in this docs ticket.
+✅ Fixed in Bug 1. The value used to be the career total, so joecarrigan (41 games) ranked 1st
+just because he had played fewer games than everyone else (96). The value is now per completed
+game, and each row still reports `total_points_left` and `games`. The fixture now has a stats
+test with unequal game counts.
 
 ## 7. Who has never finished in the bottom half?
 **Tool chain:** `get_leaderboard(metric: "bottom_half_finishes", limit: 13)`
@@ -88,7 +88,7 @@ I didn't fix it in this docs ticket.
 have 1 each. jasmin has the most, 5 of 6. 2026 is ignored because it has no final standings yet,
 the same as 2026 in the fixture.
 
-✅ Correct for "never". The note under #6 also applies to ranking by the count: managers with
+✅ Correct for "never". Ranking by the count has the problem #6 used to have: managers with
 fewer seasons have had fewer chances to finish in the bottom half.
 
 ## 8. What is Michael's (`mikemountain`'s) record in the game after a loss?
