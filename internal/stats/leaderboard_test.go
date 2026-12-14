@@ -247,6 +247,22 @@ func TestLeaderboard(t *testing.T) {
 			opts: stats.LeaderboardOptions{Metric: "close_game_win_pct", CloseMargin: 5, SeasonFrom: 2025},
 			want: []string{"1 Cat 0.000"},
 		},
+		{
+			// 64.02 - 59.02 is 4.999999999999993 in float64, but the margin is 5.00: not close.
+			// Dan's only close game is the L by 2 -> 0-1, 0.
+			name: "close_game_win_pct: a two-decimal margin equal to close_margin is not close",
+			managers: []stats.ManagerHistory{
+				withGames(mgr("Dan", season(2025, 0, 0, 0, 0, 0)),
+					g(2025, 1, "W", 64.02, 59.02), g(2025, 2, "L", 98, 100)),
+			},
+			opts: stats.LeaderboardOptions{Metric: "close_game_win_pct", CloseMargin: 5},
+			want: []string{"1 Dan 0.000"},
+			check: func(t *testing.T, rows []stats.LeaderboardRow) {
+				if r := rows[0]; r.Wins != 0 || r.Losses != 1 || r.Games != 1 {
+					t.Errorf("Dan close record = %d-%d in %d, want 0-1 in 1", r.Wins, r.Losses, r.Games)
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {

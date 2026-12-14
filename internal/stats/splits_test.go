@@ -129,6 +129,18 @@ func TestSplits(t *testing.T) {
 			wantWeeks: []int{1, 2},
 		},
 		{
+			// 64.02 - 59.02 is 4.999999999999993 in float64, but the margin is 5.00: not close.
+			// Only W2 (L by 4.99) is close: 0-1, PF 95, PA 99.99.
+			name: "close games: a two-decimal margin equal to max_margin is not close",
+			games: []stats.Game{
+				g(2025, 1, "W", 64.02, 59.02), g(2025, 2, "L", 95, 99.99),
+			},
+			filter: stats.SplitFilter{MaxMargin: 5},
+			wantL:  1, wantGames: 1,
+			wantPct: 0, wantPF: 95, wantPA: 99.99,
+			wantWeeks: []int{2},
+		},
+		{
 			name: "season range is inclusive, 0 is unbounded",
 			games: []stats.Game{
 				g(2024, 1, "W", 100, 90), g(2025, 1, "L", 90, 100), g(2026, 1, "W", 110, 100), g(2027, 1, "L", 80, 100),
