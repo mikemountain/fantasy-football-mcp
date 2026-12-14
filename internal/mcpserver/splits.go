@@ -100,6 +100,10 @@ func registerQueryGameSplits(s *mcp.Server, repo *analytics.Repository, timeout 
 				if opponent, errRes = resolveOneManager(managers, in.Opponent, "opponent"); errRes != nil {
 					return errRes, queryGameSplitsOutput{}, nil
 				}
+				if opponent.ManagerID == manager.ManagerID {
+					return toolError(fmt.Sprintf("opponent %q is the same manager as manager %q (%s): omit opponent to see every game, or name someone else",
+						in.Opponent, in.Manager, manager.Name)), queryGameSplitsOutput{}, nil
+				}
 				filter.OpponentID = opponent.ManagerID
 			}
 
