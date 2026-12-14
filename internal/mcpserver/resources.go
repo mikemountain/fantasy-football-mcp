@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"ffmcp/internal/analytics"
+	"ffmcp/internal/rules"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -154,9 +155,19 @@ func registerConstitutionResource(s *mcp.Server, path string) {
 		URI: constitutionURI, Name: "constitution", Title: "League constitution",
 		MIMEType: "text/markdown", Description: constitutionDescription,
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		// Stub for the [red] commit.
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
-			URI: req.Params.URI, MIMEType: "text/markdown",
-		}}}, nil
+		contents, err := constitutionContents(path)
+		if err != nil {
+			return nil, err
+		}
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{contents}}, nil
 	})
+}
+
+// constitutionContents reads the .docx at path fresh, so edits show without a restart.
+func constitutionContents(path string) (*mcp.ResourceContents, error) {
+	text, err := rules.ExtractText(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", constitutionURI, err)
+	}
+	return &mcp.ResourceContents{URI: constitutionURI, MIMEType: "text/markdown", Text: text}, nil
 }
