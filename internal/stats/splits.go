@@ -40,13 +40,14 @@ type Split struct {
 
 // Splits filters games and aggregates the matches. games must be in play order
 // (season, then week). Only completed games (W, L, T) count; PENDING and BYE never do.
-// "Previous game" for AfterResult is the game before it in the same season among
-// the completed games in scope.
+// "Previous game" for AfterResult is the completed game before it in the same
+// season, whatever its scope: the first playoff game looks back to the last
+// regular-season game.
 func Splits(games []Game, f SplitFilter) Split {
 	var s Split
 	prevSeason, prevResult := 0, ""
 	for _, g := range games {
-		if !isCompleted(g.Result) || !inScope(g.GameType, f.Scope) {
+		if !isCompleted(g.Result) {
 			continue
 		}
 		previous := ""
@@ -55,7 +56,7 @@ func Splits(games []Game, f SplitFilter) Split {
 		}
 		prevSeason, prevResult = g.Season, g.Result
 
-		if !matches(g, previous, f) {
+		if !inScope(g.GameType, f.Scope) || !matches(g, previous, f) {
 			continue
 		}
 		s.Matched = append(s.Matched, g)
