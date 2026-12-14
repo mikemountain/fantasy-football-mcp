@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -93,6 +94,127 @@ func TestRulesQuestionPromptInvalid(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			res, err := getPrompt(t, cs, rulesQuestion, tt.args)
+			if err == nil {
+				t.Fatalf("GetPrompt(%v) = %+v, want an error", tt.args, res)
+			}
+			if tt.mentions != "" && !strings.Contains(err.Error(), tt.mentions) {
+				t.Errorf("err = %v, want it to mention %q", err, tt.mentions)
+			}
+		})
+	}
+}
+
+const rivalryReport = "rivalry_report"
+
+// rivalryTools are the tools the rivalry_report prompt must name, as registered.
+var rivalryTools = []string{"resolve_manager", "get_head_to_head", "query_game_splits"}
+
+// rivalryNonTools are backticked words the prompt may use that are tool
+// arguments or output fields, not tool names.
+var rivalryNonTools = map[string]bool{
+	"manager_a": true, "manager_b": true, "manager_id": true, "max_margin": true,
+}
+
+// backticked matches a snake_case word in backticks, e.g. `get_head_to_head`.
+var backticked = regexp.MustCompile("`([a-z]+(?:_[a-z]+)+)`")
+
+func rivalryText(t *testing.T, cs *mcp.ClientSession, a, b string) string {
+	t.Helper()
+	res, err := getPrompt(t, cs, rivalryReport, map[string]string{"manager_a": a, "manager_b": b})
+	if err != nil {
+		t.Fatalf("GetPrompt(%s): %v", rivalryReport, err)
+	}
+	if len(res.Messages) != 1 {
+		t.Fatalf("got %d messages, want 1", len(res.Messages))
+	}
+	if res.Messages[0].Role != "user" {
+		t.Errorf("message role = %q, want user", res.Messages[0].Role)
+	}
+	text, ok := res.Messages[0].Content.(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("message content is %T, want *mcp.TextContent", res.Messages[0].Content)
+	}
+	return text.Text
+}
+
+// Definition of done: two required arguments and an example question. The
+// prompt needs no constitution, so it is listed on a server without one.
+func TestRivalryReportPromptListed(t *testing.T) {
+	cs := connectFixture(t)
+
+	p := listedPrompt(t, cs, rivalryReport)
+	if p == nil {
+		t.Fatalf("prompt %s is not registered", rivalryReport)
+	}
+	if len(p.Arguments) != 2 ||
+		p.Arguments[0].Name != "manager_a" || !p.Arguments[0].Required ||
+		p.Arguments[1].Name != "manager_b" || !p.Arguments[1].Required {
+		t.Errorf("arguments = %+v, want required manager_a, manager_b", p.Arguments)
+	}
+	if !strings.Contains(p.Description, "Example:") {
+		t.Errorf("description %q has no \"Example:\"", p.Description)
+	}
+}
+
+// The prompt names its tools exactly as the server registers them: renaming a
+// tool, or naming one that does not exist, fails here.
+func TestRivalryReportPromptNamesRegisteredTools(t *testing.T) {
+	cs := connectFixture(t)
+	text := rivalryText(t, cs, "Michael", "Dave")
+
+	tools, err := cs.ListTools(t.Context(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	registered := map[string]bool{}
+	for _, tool := range tools.Tools {
+		registered[tool.Name] = true
+	}
+
+	for _, name := range rivalryTools {
+		if !registered[name] {
+			t.Errorf("tool %s is not registered", name)
+		}
+		if !strings.Contains(text, "`"+name+"`") {
+			t.Errorf("prompt does not name `%s`", name)
+		}
+	}
+	for _, m := range backticked.FindAllStringSubmatch(text, -1) {
+		if word := m[1]; !registered[word] && !rivalryNonTools[word] {
+			t.Errorf("prompt names `%s`, which is not a registered tool", word)
+		}
+	}
+}
+
+// The prompt carries both names verbatim and tells the model how to use the tools.
+func TestRivalryReportPrompt(t *testing.T) {
+	cs := connectFixture(t)
+	text := rivalryText(t, cs, "Michael", "Dave")
+
+	for _, want := range []string{"Michael", "Dave", "scope", "max_margin", "candidates"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("prompt %q does not contain %q", text, want)
+		}
+	}
+}
+
+// A missing or blank manager is an error, not an empty prompt.
+func TestRivalryReportPromptInvalid(t *testing.T) {
+	cs := connectFixture(t)
+
+	tests := []struct {
+		name     string
+		args     map[string]string
+		mentions string // the error must contain this, when non-empty
+	}{
+		{"missing both", map[string]string{}, ""},
+		{"missing manager_b", map[string]string{"manager_a": "Michael"}, ""},
+		{"blank manager_a", map[string]string{"manager_a": "  ", "manager_b": "Dave"}, "manager_a"},
+		{"blank manager_b", map[string]string{"manager_a": "Michael", "manager_b": ""}, "manager_b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := getPrompt(t, cs, rivalryReport, tt.args)
 			if err == nil {
 				t.Fatalf("GetPrompt(%v) = %+v, want an error", tt.args, res)
 			}
