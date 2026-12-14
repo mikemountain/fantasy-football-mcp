@@ -2,8 +2,12 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	"ffmcp/internal/analytics"
+	"ffmcp/internal/stats"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -59,11 +63,167 @@ type getLeaderboardOutput struct {
 	Note          string             `json:"note,omitempty"`
 }
 
-// registerGetLeaderboard registers get_leaderboard. Not implemented yet ([red]).
+const (
+	defaultLeaderboardLimit = 10
+	maxLeaderboardLimit     = 100
+	defaultCloseMargin      = 5.0
+)
+
+// valueMeanings explains each metric's value in one line for the output.
+var valueMeanings = map[string]string{
+	"ppg":                  "regular-season points for per completed game",
+	"best_season_pf":       "the manager's highest regular-season points for in one season (see season)",
+	"win_pct":              "(wins + 0.5 x ties) / games, regular season",
+	"luck":                 "sum over seasons of PF rank minus regular-season finish rank; positive = finished better than their scoring",
+	"points_left_on_table": "optimal lineup points minus points scored, regular season; lower is better",
+	"bottom_half_finishes": "completed seasons with a final standing below the top ceil(teams/2); lower is better",
+	"close_game_win_pct":   "(wins + 0.5 x ties) / games in games decided by less than close_margin points",
+}
+
 func registerGetLeaderboard(s *mcp.Server, repo *analytics.Repository) {
-	_ = repo
 	mcp.AddTool(s, &mcp.Tool{Name: "get_leaderboard", Description: getLeaderboardDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getLeaderboardInput) (*mcp.CallToolResult, getLeaderboardOutput, error) {
-			return nil, getLeaderboardOutput{Rows: []leaderboardRow{}}, nil
+			opts, limit, errRes := leaderboardOptionsFromInput(in)
+			if errRes != nil {
+				return errRes, getLeaderboardOutput{}, nil
+			}
+
+			ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+			defer cancel()
+			histories, err := loadManagerHistories(ctx, repo, opts.Metric == "close_game_win_pct")
+			if err != nil {
+				return nil, getLeaderboardOutput{}, fmt.Errorf("get_leaderboard: %w", err)
+			}
+			rows, err := stats.Leaderboard(histories, opts)
+			if err != nil {
+				return nil, getLeaderboardOutput{}, fmt.Errorf("get_leaderboard: %w", err)
+			}
+
+			out := getLeaderboardOutput{
+				Metric:       opts.Metric,
+				Order:        "desc",
+				ValueMeaning: valueMeanings[opts.Metric],
+				Filters: leaderboardFilters{
+					SeasonFrom: in.SeasonFrom, SeasonTo: in.SeasonTo, Limit: limit,
+				},
+				TotalManagers: len(rows),
+				Rows:          make([]leaderboardRow, 0, min(len(rows), limit)),
+			}
+			if stats.LowerIsBetter(opts.Metric) {
+				out.Order = "asc"
+			}
+			if opts.Metric == "close_game_win_pct" {
+				margin := opts.CloseMargin
+				out.Filters.CloseMargin = &margin
+			}
+			switch {
+			case len(rows) == 0:
+				out.Note = "no manager has a value for this metric in the selected seasons; check season_from/season_to"
+			case len(rows) > limit:
+				out.Truncated = true
+				out.Note = fmt.Sprintf("showing the top %d of %d managers; raise limit (max %d) to see more",
+					limit, len(rows), maxLeaderboardLimit)
+				rows = rows[:limit]
+			}
+			for _, r := range rows {
+				out.Rows = append(out.Rows, leaderboardRow{
+					Rank: r.Rank, ManagerID: r.ManagerID, Manager: r.Name,
+					Value: roundLeaderboardValue(opts.Metric, r.Value),
+					Wins:  r.Wins, Losses: r.Losses, Ties: r.Ties, Games: r.Games,
+					Season: r.Season, SeasonsCounted: r.SeasonsCounted,
+				})
+			}
+			return nil, out, nil
 		})
+}
+
+// leaderboardOptionsFromInput validates the input and fills in defaults.
+func leaderboardOptionsFromInput(in getLeaderboardInput) (stats.LeaderboardOptions, int, *mcp.CallToolResult) {
+	var o stats.LeaderboardOptions
+	metrics := strings.Join(stats.Metrics, ", ")
+	o.Metric = strings.ToLower(strings.TrimSpace(in.Metric))
+	if o.Metric == "" {
+		return o, 0, toolError("metric is required: use one of " + metrics)
+	}
+	if !slices.Contains(stats.Metrics, o.Metric) {
+		return o, 0, toolError(fmt.Sprintf("metric %q is not valid: use one of %s", in.Metric, metrics))
+	}
+
+	limit := defaultLeaderboardLimit
+	if in.Limit != nil {
+		if *in.Limit < 1 || *in.Limit > maxLeaderboardLimit {
+			return o, 0, toolError(fmt.Sprintf("limit must be between 1 and %d, got %d; omit it for the default of %d",
+				maxLeaderboardLimit, *in.Limit, defaultLeaderboardLimit))
+		}
+		limit = *in.Limit
+	}
+
+	o.CloseMargin = defaultCloseMargin
+	if in.CloseMargin != nil {
+		if *in.CloseMargin <= 0 {
+			return o, 0, toolError(fmt.Sprintf("close_margin must be greater than 0, got %v; omit it for the default of 5",
+				*in.CloseMargin))
+		}
+		o.CloseMargin = *in.CloseMargin
+	}
+
+	if in.SeasonFrom != nil {
+		o.SeasonFrom = *in.SeasonFrom
+	}
+	if in.SeasonTo != nil {
+		o.SeasonTo = *in.SeasonTo
+	}
+	if in.SeasonFrom != nil && in.SeasonTo != nil && *in.SeasonFrom > *in.SeasonTo {
+		return o, 0, toolError(fmt.Sprintf("season_from (%d) is after season_to (%d): swap them or omit one",
+			*in.SeasonFrom, *in.SeasonTo))
+	}
+	return o, limit, nil
+}
+
+// loadManagerHistories loads every manager's main-league regular seasons, and their
+// games when withGames is set (only close_game_win_pct needs them).
+func loadManagerHistories(ctx context.Context, repo *analytics.Repository, withGames bool) ([]stats.ManagerHistory, error) {
+	managers, err := repo.ListManagers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	histories := make([]stats.ManagerHistory, 0, len(managers))
+	for _, m := range managers {
+		career, err := repo.GetManagerCareerStats(ctx, analytics.ManagerCareerStatsOptions{
+			Manager: m.ManagerID, GameScope: analytics.GameScopeRegular,
+		})
+		if err != nil {
+			return nil, err
+		}
+		h := stats.ManagerHistory{ManagerID: m.ManagerID, Name: m.CanonicalName}
+		for _, s := range career.Seasons {
+			if s.IsSupplemental {
+				continue
+			}
+			h.Seasons = append(h.Seasons, stats.ManagerSeason{
+				Season: s.Season, Wins: s.Wins, Losses: s.Losses, Ties: s.Ties,
+				PF: s.EffectivePoints, OptimalPF: s.OptimalPoints,
+				RegularSeasonRank: s.RegularSeasonRank, FinalStanding: s.FinalStanding,
+			})
+		}
+		if withGames {
+			games, err := repo.ListManagerGames(ctx, m.ManagerID)
+			if err != nil {
+				return nil, err
+			}
+			h.Games = toStatsGames(games)
+		}
+		histories = append(histories, h)
+	}
+	return histories, nil
+}
+
+// roundLeaderboardValue rounds percentages to 3 dp and points to 2 dp; luck and counts are whole.
+func roundLeaderboardValue(metric string, v float64) float64 {
+	switch metric {
+	case "win_pct", "close_game_win_pct":
+		return round(v, 3)
+	default:
+		return round(v, 2)
+	}
 }
