@@ -118,6 +118,17 @@ func TestSplits(t *testing.T) {
 			wantWeeks: []int{2},
 		},
 		{
+			// W14 regular L, W15 winners_bracket W: the game before W15 is the W14 loss,
+			// even though W14 is outside scope playoffs. Only W15 matches: 1-0, PF 120, PA 110.
+			name: "after a loss looks back past the scope",
+			games: []stats.Game{
+				g(2025, 14, "L", 90, 100), withType(g(2025, 15, "W", 120, 110), "winners_bracket"),
+			},
+			filter: stats.SplitFilter{Scope: "playoffs", AfterResult: "L"},
+			wantW:  1, wantGames: 1, wantPct: 1, wantPF: 120, wantPA: 110,
+			wantWeeks: []int{15},
+		},
+		{
 			// Margins: 0 (tie, close), 4.99 (close), 5.0 (not close: strict <), 10 (not close).
 			name: "close games: strict less-than, ties count",
 			games: []stats.Game{
