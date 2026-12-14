@@ -144,7 +144,8 @@ func TestLeaderboard(t *testing.T) {
 			},
 		},
 		{
-			// optimal - PF: Ann 330-300 = 30, Bob 0, Cat 320-300 = 20. Fewest left is best.
+			// optimal - PF over 3 games each: Ann 330-300 = 30 -> 10/game, Bob 0 -> 0,
+			// Cat 320-300 = 20 -> 6.667/game. Fewest left per game is best.
 			name: "points_left_on_table sorts ascending",
 			managers: []stats.ManagerHistory{
 				mgr("Ann", season(2025, 1, 2, 0, 300, 330)),
@@ -152,7 +153,33 @@ func TestLeaderboard(t *testing.T) {
 				mgr("Cat", season(2025, 2, 1, 0, 300, 320)),
 			},
 			opts: stats.LeaderboardOptions{Metric: "points_left_on_table"},
-			want: []string{"1 Bob 0.000", "2 Cat 20.000", "3 Ann 30.000"},
+			want: []string{"1 Bob 0.000", "2 Cat 6.667", "3 Ann 10.000"},
+		},
+		{
+			// Ann: 2 games, 220-200 = 20 left -> 20/2 = 10/game.
+			// Bob: 2024 4 games 410-400 = 10 left, 2025 6 games 640-600 = 40 left
+			//      -> 50 over 10 games = 5/game. (Averaging season rates would give
+			//      (10/4 + 40/6)/2 = 4.583: the pooled rate is the right one.)
+			// Bob ranks 1st although Ann's total (20) is lower than his (50).
+			// Cal played no games: left out, never NaN.
+			name: "points_left_on_table ranks per game, not by total",
+			managers: []stats.ManagerHistory{
+				mgr("Ann", season(2025, 1, 1, 0, 200, 220)),
+				mgr("Bob", season(2024, 2, 2, 0, 400, 410), season(2025, 3, 3, 0, 600, 640)),
+				mgr("Cal", season(2025, 0, 0, 0, 0, 0)),
+			},
+			opts: stats.LeaderboardOptions{Metric: "points_left_on_table"},
+			want: []string{"1 Bob 5.000", "2 Ann 10.000"},
+			check: func(t *testing.T, rows []stats.LeaderboardRow) {
+				bob, ann := rows[0], rows[1]
+				if bob.TotalPointsLeft != 50 || bob.Games != 10 || bob.SeasonsCounted != 2 {
+					t.Errorf("Bob total/games/seasons = %v/%d/%d, want 50/10/2",
+						bob.TotalPointsLeft, bob.Games, bob.SeasonsCounted)
+				}
+				if ann.TotalPointsLeft != 20 || ann.Games != 2 {
+					t.Errorf("Ann total/games = %v/%d, want 20/2", ann.TotalPointsLeft, ann.Games)
+				}
+			},
 		},
 		{
 			// 4 teams in 2025: ceil(4/2) = 2, so 3rd and 4th are bottom half.

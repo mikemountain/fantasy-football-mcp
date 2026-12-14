@@ -13,25 +13,27 @@ import (
 
 // leaderboardResult mirrors get_leaderboard's structured output as a client sees it.
 type leaderboardResult struct {
-	Metric  string `json:"metric"`
-	Order   string `json:"order"`
-	Filters struct {
+	Metric       string `json:"metric"`
+	Order        string `json:"order"`
+	ValueMeaning string `json:"value_meaning"`
+	Filters      struct {
 		SeasonFrom  *int     `json:"season_from"`
 		SeasonTo    *int     `json:"season_to"`
 		Limit       int      `json:"limit"`
 		CloseMargin *float64 `json:"close_margin"`
 	} `json:"filters"`
 	Rows []struct {
-		Rank           int     `json:"rank"`
-		ManagerID      string  `json:"manager_id"`
-		Manager        string  `json:"manager"`
-		Value          float64 `json:"value"`
-		Wins           int     `json:"wins"`
-		Losses         int     `json:"losses"`
-		Ties           int     `json:"ties"`
-		Games          int     `json:"games"`
-		Season         int     `json:"season"`
-		SeasonsCounted int     `json:"seasons_counted"`
+		Rank            int      `json:"rank"`
+		ManagerID       string   `json:"manager_id"`
+		Manager         string   `json:"manager"`
+		Value           float64  `json:"value"`
+		Wins            int      `json:"wins"`
+		Losses          int      `json:"losses"`
+		Ties            int      `json:"ties"`
+		Games           int      `json:"games"`
+		Season          int      `json:"season"`
+		SeasonsCounted  int      `json:"seasons_counted"`
+		TotalPointsLeft *float64 `json:"total_points_left"`
 	} `json:"rows"`
 	TotalManagers int    `json:"total_managers"`
 	Truncated     bool   `json:"truncated"`
@@ -90,10 +92,12 @@ func TestGetLeaderboard(t *testing.T) {
 		name        string
 		args        map[string]any
 		wantOrder   string
-		wantRows    []string // leaderboardKeys
-		wantRecords []string // leaderboardRecords; nil skips the check
-		wantSeasons []int    // rows' season; nil skips the check
-		wantCounted []int    // rows' seasons_counted; nil skips the check
+		wantRows    []string  // leaderboardKeys
+		wantRecords []string  // leaderboardRecords; nil skips the check
+		wantSeasons []int     // rows' season; nil skips the check
+		wantCounted []int     // rows' seasons_counted; nil skips the check
+		wantLeft    []float64 // rows' total_points_left; nil means every row must omit it
+		wantMeaning string    // substring of value_meaning; "" skips the check
 		wantTotal   int
 		wantTrunc   bool
 		wantNote    bool // a note must be present
@@ -164,14 +168,20 @@ func TestGetLeaderboard(t *testing.T) {
 			wantTotal: 4,
 		},
 		{
-			// EXPECTED "Points left on the table": optimal - points, 6 games.
-			// Michael 0, Dave 5x6 = 30, Daniel 10x6 = 60, Chris 20x6 = 120. Fewest is best.
-			// Bench points are 240 for everyone and must not change the order.
-			name:      "points_left_on_table",
-			args:      map[string]any{"metric": "points_left_on_table"},
-			wantOrder: "asc",
-			wantRows:  []string{"1 Michael 0", "2 Dave 30", "3 Daniel 60", "4 Chris 120"},
-			wantTotal: 4,
+			// EXPECTED "Points left on the table": optimal - points, per completed game.
+			// fixture.sql team_weeks: Michael 0, Dave 5, Daniel 10, Chris 20 every completed
+			// regular week, 6 games each (2026 W4 PENDING and 2025 W4 playoffs excluded).
+			// Totals: Michael 0x6 = 0, Dave 5x6 = 30, Daniel 10x6 = 60, Chris 20x6 = 120.
+			// Fewest per game is best. Bench points are 240 for everyone (40 x 6) and must
+			// not change the order.
+			name:        "points_left_on_table",
+			args:        map[string]any{"metric": "points_left_on_table"},
+			wantOrder:   "asc",
+			wantRows:    []string{"1 Michael 0", "2 Dave 5", "3 Daniel 10", "4 Chris 20"},
+			wantRecords: []string{"Michael 3-2-1/6", "Dave 4-2-0/6", "Daniel 3-3-0/6", "Chris 1-4-1/6"},
+			wantLeft:    []float64{0, 30, 60, 120},
+			wantMeaning: "per completed game",
+			wantTotal:   4,
 		},
 		{
 			// EXPECTED "Never finished in the bottom half": 2025 final standings Dave 1, Daniel 2,
@@ -262,6 +272,29 @@ func TestGetLeaderboard(t *testing.T) {
 					t.Errorf("seasons_counted = %v, want %v", counted, tt.wantCounted)
 				}
 			}
+			if tt.wantLeft != nil {
+				left := make([]float64, 0, len(got.Rows))
+				for _, r := range got.Rows {
+					if r.TotalPointsLeft == nil {
+						t.Errorf("%s: total_points_left is missing", r.Manager)
+						continue
+					}
+					left = append(left, *r.TotalPointsLeft)
+				}
+				if !slices.Equal(left, tt.wantLeft) {
+					t.Errorf("total_points_left = %v, want %v", left, tt.wantLeft)
+				}
+			} else {
+				for _, r := range got.Rows {
+					if r.TotalPointsLeft != nil {
+						t.Errorf("%s: total_points_left = %v, want it omitted for %s",
+							r.Manager, *r.TotalPointsLeft, got.Metric)
+					}
+				}
+			}
+			if tt.wantMeaning != "" && !strings.Contains(got.ValueMeaning, tt.wantMeaning) {
+				t.Errorf("value_meaning = %q, want it to mention %q", got.ValueMeaning, tt.wantMeaning)
+			}
 			if got.TotalManagers != tt.wantTotal || got.Truncated != tt.wantTrunc {
 				t.Errorf("total_managers = %d, truncated = %v; want %d, %v",
 					got.TotalManagers, got.Truncated, tt.wantTotal, tt.wantTrunc)
@@ -335,7 +368,14 @@ func TestGetLeaderboardListed(t *testing.T) {
 	if i < 0 {
 		t.Fatal("get_leaderboard is not registered")
 	}
-	if !strings.Contains(res.Tools[i].Description, "Example:") {
-		t.Errorf("description %q has no \"Example:\"", res.Tools[i].Description)
+	desc := res.Tools[i].Description
+	if !strings.Contains(desc, "Example:") {
+		t.Errorf("description %q has no \"Example:\"", desc)
+	}
+	// The points_left_on_table clause must say the value is a per-game rate.
+	_, clause, found := strings.Cut(desc, "points_left_on_table (")
+	clause, _, _ = strings.Cut(clause, ")")
+	if !found || !strings.Contains(clause, "per completed game") {
+		t.Errorf("points_left_on_table clause %q does not say \"per completed game\"", clause)
 	}
 }

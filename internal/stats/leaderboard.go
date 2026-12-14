@@ -60,16 +60,17 @@ func (o LeaderboardOptions) inRange(season int) bool {
 
 // LeaderboardRow is one ranked manager. Fields a metric doesn't use are zero.
 type LeaderboardRow struct {
-	Rank           int // competition ranking: equal values share a rank (1, 1, 3)
-	ManagerID      string
-	Name           string
-	Value          float64
-	Wins           int // ppg, win_pct, best_season_pf (that season), close_game_win_pct
-	Losses         int
-	Ties           int
-	Games          int
-	Season         int // best_season_pf: the season the value comes from
-	SeasonsCounted int // seasons that contributed to the value
+	Rank            int // competition ranking: equal values share a rank (1, 1, 3)
+	ManagerID       string
+	Name            string
+	Value           float64
+	Wins            int // ppg, win_pct, best_season_pf (that season), close_game_win_pct
+	Losses          int
+	Ties            int
+	Games           int
+	Season          int     // best_season_pf: the season the value comes from
+	SeasonsCounted  int     // seasons that contributed to the value
+	TotalPointsLeft float64 // points_left_on_table: optimal minus actual over all counted games
 }
 
 // valueTolerance treats values this close as equal when ranking.
