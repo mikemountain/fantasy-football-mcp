@@ -102,7 +102,7 @@ func runExpectingError(t *testing.T, args []string, exeDir string) error {
 
 // Connect through in-memory transports, initialize, and list the registered tools.
 // Ticket 0 asserted 0 tools; ticket 2 registers resolve_manager; ticket 3 query_game_splits;
-// ticket 4 get_head_to_head.
+// ticket 4 get_head_to_head; ticket 5 get_leaderboard.
 // The constitution path points at a file that doesn't exist: the server must still start.
 func TestRunServesEmptyServer(t *testing.T) {
 	tmp := t.TempDir()
@@ -127,7 +127,7 @@ func TestRunServesEmptyServer(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"get_head_to_head", "query_game_splits", "resolve_manager"}; !slices.Equal(names, want) {
+	if want := []string{"get_head_to_head", "get_leaderboard", "query_game_splits", "resolve_manager"}; !slices.Equal(names, want) {
 		t.Errorf("ListTools returned %v, want %v", names, want)
 	}
 
