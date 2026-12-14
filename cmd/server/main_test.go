@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,7 +100,8 @@ func runExpectingError(t *testing.T, args []string, exeDir string) error {
 	return err
 }
 
-// Acceptance: connect through in-memory transports, initialize, ListTools returns 0 tools.
+// Connect through in-memory transports, initialize, and list the registered tools.
+// Ticket 0 asserted 0 tools; ticket 2 registers resolve_manager.
 // The constitution path points at a file that doesn't exist: the server must still start.
 func TestRunServesEmptyServer(t *testing.T) {
 	tmp := t.TempDir()
@@ -119,8 +121,12 @@ func TestRunServesEmptyServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(res.Tools) != 0 {
-		t.Errorf("ListTools returned %d tools, want 0", len(res.Tools))
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	if want := []string{"resolve_manager"}; !slices.Equal(names, want) {
+		t.Errorf("ListTools returned %v, want %v", names, want)
 	}
 
 	if err := stop(); err != nil {
