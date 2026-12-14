@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -21,15 +22,23 @@ const testTimeout = 2 * time.Second
 // fixture league, and returns a connected client session.
 func connectFixture(t *testing.T) *mcp.ClientSession {
 	t.Helper()
-	repo, err := analytics.New(testutil.OpenFixture(t), "")
+	return connectDB(t, testutil.OpenFixture(t), mcpserver.Deps{})
+}
+
+// connectDB serves mcpserver.New over in-memory transports, backed by db, and
+// returns a connected client session. deps.Repo is set from db.
+func connectDB(t *testing.T, db *sql.DB, deps mcpserver.Deps) *mcp.ClientSession {
+	t.Helper()
+	repo, err := analytics.New(db, "")
 	if err != nil {
 		t.Fatalf("analytics.New: %v", err)
 	}
+	deps.Repo = repo
 	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
 	t.Cleanup(cancel)
 
 	serverT, clientT := mcp.NewInMemoryTransports()
-	ss, err := mcpserver.New(mcpserver.Deps{Repo: repo}).Connect(ctx, serverT, nil)
+	ss, err := mcpserver.New(deps).Connect(ctx, serverT, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
