@@ -126,7 +126,8 @@ func seasonTotalRows(managers []ManagerHistory, o LeaderboardOptions) []Leaderbo
 		case "win_pct":
 			r.Value = winPct(r.Wins, r.Ties, r.Games)
 		case "points_left_on_table":
-			r.Value = left
+			r.TotalPointsLeft = left
+			r.Value = left / float64(r.Games)
 		}
 		rows = append(rows, r)
 	}
