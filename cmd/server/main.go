@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/signal"
@@ -39,17 +40,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := run(ctx, os.Args[1:], filepath.Dir(exe), &mcp.StdioTransport{}); err != nil {
+	if err := run(ctx, os.Args[1:], exeDirOf(exe), os.Stderr, &mcp.StdioTransport{}); err != nil {
 		fmt.Fprintln(os.Stderr, "ffmcp:", err)
 		os.Exit(1)
 	}
 }
 
+// exeDirOf returns the directory of the executable at exe.
+func exeDirOf(exe string) string {
+	return filepath.Dir(exe)
+}
+
 // run parses args, opens the database read-only and serves MCP on t until ctx ends.
-// Relative -db and -constitution paths resolve against exeDir.
-func run(ctx context.Context, args []string, exeDir string, t mcp.Transport) error {
+// Relative -db and -constitution paths resolve against exeDir. Usage and warnings go to stderr.
+func run(ctx context.Context, args []string, exeDir string, stderr io.Writer, t mcp.Transport) error {
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
+	flags.SetOutput(stderr)
 	dbFlag := flags.String("db", "", "path to league.db (absolute, or relative to the executable)")
 	constitutionFlag := flags.String("constitution", "", "path to the constitution .docx (optional; absolute, or relative to the executable)")
 	if err := flags.Parse(args); err != nil {
