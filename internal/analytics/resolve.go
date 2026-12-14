@@ -67,6 +67,50 @@ func (r *Repository) resolveLeague(ctx context.Context, season int, leagueID str
 	return &ref, nil
 }
 
+// ListManagers returns every canonical manager, ordered by manager_id, with the
+// Sleeper accounts merged into each one.
+func (r *Repository) ListManagers(ctx context.Context) ([]ManagerInfo, error) {
+	mRows, err := r.db.QueryContext(ctx, selectAllManagersSQL)
+	if err != nil {
+		return nil, fmt.Errorf("query managers: %w", err)
+	}
+	defer mRows.Close()
+
+	var managers []ManagerInfo
+	index := make(map[string]int)
+	for mRows.Next() {
+		var m ManagerInfo
+		if err := mRows.Scan(&m.ManagerID, &m.CanonicalName); err != nil {
+			return nil, fmt.Errorf("scan manager: %w", err)
+		}
+		index[m.ManagerID] = len(managers)
+		managers = append(managers, m)
+	}
+	if err := mRows.Err(); err != nil {
+		return nil, fmt.Errorf("query managers: %w", err)
+	}
+
+	aRows, err := r.db.QueryContext(ctx, selectAllManagerAliasesSQL)
+	if err != nil {
+		return nil, fmt.Errorf("query manager aliases: %w", err)
+	}
+	defer aRows.Close()
+	for aRows.Next() {
+		var mgrID string
+		var a ManagerAlias
+		if err := aRows.Scan(&mgrID, &a.SleeperUserID, &a.DisplayName, &a.Username); err != nil {
+			return nil, fmt.Errorf("scan manager alias: %w", err)
+		}
+		if i, ok := index[mgrID]; ok {
+			managers[i].Aliases = append(managers[i].Aliases, a)
+		}
+	}
+	if err := aRows.Err(); err != nil {
+		return nil, fmt.Errorf("query manager aliases: %w", err)
+	}
+	return managers, nil
+}
+
 // ResolveManager resolves a manager query (manager_id, sleeper_user_id, canonical_name,
 // display_name, username, or team_name) using tiered exact, prefix, substring, and fuzzy matching.
 func (r *Repository) ResolveManager(ctx context.Context, query string) (*ManagerInfo, error) {

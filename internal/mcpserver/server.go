@@ -2,6 +2,8 @@
 package mcpserver
 
 import (
+	"time"
+
 	"ffmcp/internal/analytics"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,8 +23,12 @@ type Deps struct {
 	ConstitutionPath string
 }
 
-// New returns the ffmcp MCP server. It registers no tools yet.
+// queryTimeout bounds the database work of one tool call.
+const queryTimeout = 2 * time.Second
+
+// New returns the ffmcp MCP server with its tools registered.
 func New(deps Deps) *mcp.Server {
-	_ = deps // wired now so later tickets only add registrations
-	return mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
+	registerResolveManager(s, deps.Repo)
+	return s
 }
