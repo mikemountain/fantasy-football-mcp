@@ -86,11 +86,19 @@ func matches(g Game, previous string, f SplitFilter) bool {
 		f.SeasonTo != 0 && g.Season > f.SeasonTo,
 		f.Week != 0 && g.Week != f.Week,
 		f.OpponentID != "" && g.OpponentID != f.OpponentID,
-		f.MaxMargin != 0 && math.Abs(g.PF-g.PA) >= f.MaxMargin,
+		f.MaxMargin != 0 && !isClose(g.PF, g.PA, f.MaxMargin),
 		f.AfterResult != "" && previous != f.AfterResult:
 		return false
 	}
 	return true
+}
+
+// isClose reports whether a game was decided by less than threshold points.
+// Scores have two decimals, so the margin is rounded to 2 dp first: otherwise
+// 64.02 - 59.02 evaluates to 4.999999999999993 and a 5.00 margin counts as close.
+func isClose(pf, pa, threshold float64) bool {
+	margin := math.Round(math.Abs(pf-pa)*100) / 100
+	return margin < threshold
 }
 
 func isCompleted(result string) bool {

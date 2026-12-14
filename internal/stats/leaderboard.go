@@ -251,7 +251,7 @@ func closeGameRows(managers []ManagerHistory, o LeaderboardOptions) []Leaderboar
 		seasons := make(map[int]bool)
 		for _, g := range m.Games {
 			if !isCompleted(g.Result) || !inScope(g.GameType, "regular") || !o.inRange(g.Season) ||
-				math.Abs(g.PF-g.PA) >= o.CloseMargin {
+				!isClose(g.PF, g.PA, o.CloseMargin) {
 				continue
 			}
 			switch g.Result {
