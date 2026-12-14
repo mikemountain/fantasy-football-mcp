@@ -1,5 +1,7 @@
-# SQLite databases and WAL/SHM sidecars
+# SQLite databases and WAL/SHM/journal sidecars
 data/*.db*
+# ...except the league snapshot the MCP server ships with
+!data/league.db
 
 # Build outputs
 bin/

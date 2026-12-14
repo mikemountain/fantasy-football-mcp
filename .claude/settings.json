@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(go test *)",
+      "Bash(go build *)",
+      "Bash(go vet *)",
+      "Bash(make test)",
+      "Bash(make lint)",
+      "Bash(git status)",
+      "Bash(git diff *)"
+    ],
+    "ask": [
+      "Bash(go get *)",
+      "Bash(go mod *)",
+      "Bash(git commit *)",
+      "Edit(./testdata/**)",
+      "Edit(./AGENTS.md)",
+      "Edit(./TASKS.md)",
+      "Edit(./go.mod)"
+    ],
+    "deny": [
+      "Bash(git push *)",
+      "Bash(git reset *)",
+      "Edit(./.claude/**)",
+      "Edit(./cmd/sync/**)",
+      "Edit(./internal/sleeper/**)",
+      "Edit(./internal/normalize/**)",
+      "Edit(./internal/verify/**)",
+      "Edit(./internal/db/migrations/**)",
+      "Edit(./config/**)",
+      "Edit(./data/**)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/build-check.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}
