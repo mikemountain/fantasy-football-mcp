@@ -31,5 +31,6 @@ func New(deps Deps) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
 	registerResolveManager(s, deps.Repo)
 	registerQueryGameSplits(s, deps.Repo)
+	registerGetHeadToHead(s, deps.Repo)
 	return s
 }
