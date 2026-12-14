@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"ffmcp/internal/db"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +112,18 @@ func TestParseArgsModesAndValidation(t *testing.T) {
 func TestRunVerifyFailsOnEmptyDB(t *testing.T) {
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "empty.db")
+
+	// Pre-create and migrate an empty DB so --verify exercises strict read-only mode.
+	conn, err := db.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	if err := db.Migrate(context.Background(), conn); err != nil {
+		conn.Close()
+		t.Fatalf("db.Migrate: %v", err)
+	}
+	conn.Close()
+
 	cfgPath := filepath.Join(tmp, "league.json")
 	cfgJSON := `{"root_league_id":"1389739526129213440","supplemental_league_ids":["598916196800196608"],"manager_aliases":{},"db_path":"` + filepath.ToSlash(dbPath) + `"}`
 	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o644); err != nil {
@@ -116,11 +131,32 @@ func TestRunVerifyFailsOnEmptyDB(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"--config", cfgPath, "--verify"}, &stdout, &stderr)
+	err = run([]string{"--config", cfgPath, "--verify", "--verify-json"}, &stdout, &stderr)
 	if err == nil {
 		t.Fatal("expected verification failure on empty DB, got nil")
 	}
 	if !strings.Contains(err.Error(), "verification failed") {
 		t.Fatalf("expected verification failed error, got: %v", err)
+	}
+	var parsed map[string]any
+	if jsonErr := json.Unmarshal(stdout.Bytes(), &parsed); jsonErr != nil {
+		t.Fatalf("expected valid JSON output from --verify-json, got err=%v output=%q", jsonErr, stdout.String())
+	}
+}
+func TestRunVerifyReadOnlyDoesNotCreateMissingDB(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "missing.db")
+	cfgPath := filepath.Join(tmp, "league.json")
+	cfgJSON := `{"root_league_id":"1389739526129213440","supplemental_league_ids":[],"manager_aliases":{},"db_path":"` + filepath.ToSlash(dbPath) + `"}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"--config", cfgPath, "--verify"}, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("expected error when running --verify on missing DB, got nil")
+	}
+	if _, statErr := os.Stat(dbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected --verify not to create missing DB file, stat err = %v", statErr)
 	}
 }

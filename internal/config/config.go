@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	RootLeagueID          string            `json:"root_league_id"`
 	SupplementalLeagueIDs []string          `json:"supplemental_league_ids"`
 	ManagerAliases        map[string]string `json:"manager_aliases"`
+	TeamNameOverrides     map[string]string `json:"team_name_overrides,omitempty"`
 	DBPath                string            `json:"db_path"`
 }
 
@@ -143,6 +145,16 @@ func (c *Config) normalize() {
 		}
 		c.ManagerAliases = normalized
 	}
+
+	if c.TeamNameOverrides == nil {
+		c.TeamNameOverrides = map[string]string{}
+	} else {
+		normalized := make(map[string]string, len(c.TeamNameOverrides))
+		for k, v := range c.TeamNameOverrides {
+			normalized[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+		c.TeamNameOverrides = normalized
+	}
 }
 
 // Validate checks that all required fields are present and internally consistent.
@@ -196,6 +208,22 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	for rawKey, rawName := range c.TeamNameOverrides {
+		key := strings.TrimSpace(rawKey)
+		name := strings.TrimSpace(rawName)
+		leagueID, rosterStr, ok := strings.Cut(key, ":")
+		if !ok || strings.TrimSpace(leagueID) == "" {
+			return fmt.Errorf("team_name_overrides key %q must be formatted as \"<league_id>:<roster_id>\"", rawKey)
+		}
+		rosterID, err := strconv.Atoi(strings.TrimSpace(rosterStr))
+		if err != nil || rosterID <= 0 {
+			return fmt.Errorf("team_name_overrides key %q has invalid roster_id %q", rawKey, rosterStr)
+		}
+		if name == "" {
+			return fmt.Errorf("team_name_overrides[%q] must not be empty", key)
+		}
+	}
+
 	return nil
 }
 
@@ -209,4 +237,19 @@ func (c *Config) CanonicalManagerID(userID string) string {
 		return canonical
 	}
 	return userID
+}
+
+// ResolveTeamName applies any configured team_name_overrides entry for "<league_id>:<roster_id>".
+// If no override is configured, rawTeamName is returned unchanged.
+func (c *Config) ResolveTeamName(leagueID string, rosterID int, rawTeamName string) string {
+	if c == nil || len(c.TeamNameOverrides) == 0 {
+		return rawTeamName
+	}
+	key := fmt.Sprintf("%s:%d", strings.TrimSpace(leagueID), rosterID)
+	if override, ok := c.TeamNameOverrides[key]; ok {
+		if trimmed := strings.TrimSpace(override); trimmed != "" {
+			return trimmed
+		}
+	}
+	return rawTeamName
 }

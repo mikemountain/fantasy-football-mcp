@@ -32,27 +32,7 @@ func (r *Repository) GetPlayerLeagueHistory(ctx context.Context, opts PlayerHist
 	}
 
 	// 1. Drafts & keepers.
-	dRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			dp.league_id,
-			l.season,
-			l.is_supplemental,
-			dp.draft_id,
-			dp.round,
-			dp.pick_no,
-			dp.pick_in_round,
-			dp.roster_id,
-			COALESCE(dp.manager_id, ''),
-			COALESCE(m.canonical_name, ''),
-			dp.is_keeper
-		FROM draft_picks dp
-		JOIN leagues l ON l.league_id = dp.league_id
-		LEFT JOIN managers m ON m.manager_id = dp.manager_id
-		WHERE dp.player_id = ?
-		  AND (? = 1 OR l.is_supplemental = 0)
-		  AND (? = 0 OR l.season = ?)
-		ORDER BY l.season ASC, dp.pick_no ASC
-	`, player.PlayerID, suppFlag, opts.Season, opts.Season)
+	dRows, err := r.db.QueryContext(ctx, selectPlayerDraftsSQL, player.PlayerID, suppFlag, opts.Season, opts.Season)
 	if err != nil {
 		return nil, fmt.Errorf("query player drafts: %w", err)
 	}
@@ -79,29 +59,7 @@ func (r *Repository) GetPlayerLeagueHistory(ctx context.Context, opts PlayerHist
 	}
 
 	// 2. Transactions (trades, waivers, free agents).
-	tRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			transaction_id,
-			league_id,
-			season,
-			is_supplemental,
-			week,
-			type,
-			status,
-			direction,
-			roster_id,
-			COALESCE(manager_id, ''),
-			COALESCE(manager_name, ''),
-			COALESCE(counterparty_manager_name, ''),
-			waiver_bid,
-			COALESCE(notes, '')
-		FROM v_transactions_detailed
-		WHERE player_id = ?
-		  AND (? = 1 OR is_supplemental = 0)
-		  AND (? = 1 OR status = 'complete')
-		  AND (? = 0 OR season = ?)
-		ORDER BY season ASC, week ASC, COALESCE(created_at, 0) ASC, asset_id ASC
-	`, player.PlayerID, suppFlag, includeFailedInt, opts.Season, opts.Season)
+	tRows, err := r.db.QueryContext(ctx, selectPlayerTransactionsSQL, player.PlayerID, suppFlag, includeFailedInt, opts.Season, opts.Season)
 	if err != nil {
 		return nil, fmt.Errorf("query player transactions: %w", err)
 	}
@@ -130,32 +88,7 @@ func (r *Repository) GetPlayerLeagueHistory(ctx context.Context, opts PlayerHist
 	}
 
 	// 3. Weekly logs (starts, bench appearances, points) + aggregated season summaries.
-	wRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			twp.league_id,
-			l.season,
-			l.is_supplemental,
-			twp.week,
-			tw.game_type,
-			twp.roster_id,
-			COALESCE(tw.manager_id, ''),
-			COALESCE(m.canonical_name, ''),
-			twp.points,
-			twp.is_starter,
-			COALESCE(twp.starter_slot_type, '')
-		FROM team_week_players twp
-		JOIN team_weeks tw
-			ON tw.league_id = twp.league_id
-		   AND tw.week = twp.week
-		   AND tw.roster_id = twp.roster_id
-		JOIN leagues l ON l.league_id = twp.league_id
-		LEFT JOIN managers m ON m.manager_id = tw.manager_id
-		WHERE twp.player_id = ?
-		  AND tw.result != 'PENDING'
-		  AND (? = 1 OR l.is_supplemental = 0)
-		  AND (? = 0 OR l.season = ?)
-		ORDER BY l.season ASC, twp.week ASC, twp.roster_id ASC
-	`, player.PlayerID, suppFlag, opts.Season, opts.Season)
+	wRows, err := r.db.QueryContext(ctx, selectPlayerWeeklyLogsSQL, player.PlayerID, suppFlag, opts.Season, opts.Season)
 	if err != nil {
 		return nil, fmt.Errorf("query player weekly logs: %w", err)
 	}

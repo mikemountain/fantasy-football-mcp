@@ -33,7 +33,7 @@ func (r *Repository) resolveDBPath(ctx context.Context) (string, error) {
 	if r.dbPath != "" {
 		return r.dbPath, nil
 	}
-	rows, err := r.db.QueryContext(ctx, "PRAGMA database_list;")
+	rows, err := r.db.QueryContext(ctx, pragmaDatabaseListSQL)
 	if err != nil {
 		return "", fmt.Errorf("discover sqlite db path: %w", err)
 	}
@@ -67,17 +67,6 @@ func normalizeGameScope(scope GameScope) (GameScope, error) {
 		return GameScopePlayoffs, nil
 	default:
 		return "", fmt.Errorf("%w: unsupported game_scope %q (want regular, playoffs, or all)", ErrInvalidInput, scope)
-	}
-}
-
-func gameScopeSQLCondition(column string, scope GameScope) string {
-	switch scope {
-	case GameScopeRegular:
-		return column + " = 'regular'"
-	case GameScopePlayoffs:
-		return column + " = 'winners_bracket'"
-	default:
-		return column + " IN ('regular', 'winners_bracket', 'losers_bracket', 'consolation')"
 	}
 }
 

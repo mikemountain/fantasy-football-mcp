@@ -34,32 +34,11 @@ func (r *Repository) resolveLeague(ctx context.Context, season int, leagueID str
 	)
 	switch {
 	case leagueID != "":
-		row = r.db.QueryRowContext(ctx, `
-			SELECT league_id, season, name, status, is_supplemental, total_rosters,
-			       playoff_teams, playoff_week_start, max_keepers, waiver_budget, trade_deadline
-			FROM leagues
-			WHERE league_id = ?
-			  AND (? = 1 OR is_supplemental = 0)
-		`, leagueID, suppFlag)
+		row = r.db.QueryRowContext(ctx, selectLeagueByIDSQL, leagueID, suppFlag)
 	case season > 0:
-		row = r.db.QueryRowContext(ctx, `
-			SELECT league_id, season, name, status, is_supplemental, total_rosters,
-			       playoff_teams, playoff_week_start, max_keepers, waiver_budget, trade_deadline
-			FROM leagues
-			WHERE season = ?
-			  AND (? = 1 OR is_supplemental = 0)
-			ORDER BY is_supplemental ASC, league_id ASC
-			LIMIT 1
-		`, season, suppFlag)
+		row = r.db.QueryRowContext(ctx, selectLeagueBySeasonSQL, season, suppFlag)
 	default:
-		row = r.db.QueryRowContext(ctx, `
-			SELECT league_id, season, name, status, is_supplemental, total_rosters,
-			       playoff_teams, playoff_week_start, max_keepers, waiver_budget, trade_deadline
-			FROM leagues
-			WHERE (? = 1 OR is_supplemental = 0)
-			ORDER BY season DESC, is_supplemental ASC, league_id ASC
-			LIMIT 1
-		`, suppFlag)
+		row = r.db.QueryRowContext(ctx, selectLatestLeagueSQL, suppFlag)
 	}
 
 	var (
@@ -105,7 +84,7 @@ func (r *Repository) ResolveManager(ctx context.Context, query string) (*Manager
 
 	byID := make(map[string]*managerCandidate)
 
-	mRows, err := r.db.QueryContext(ctx, `SELECT manager_id, canonical_name FROM managers ORDER BY manager_id ASC`)
+	mRows, err := r.db.QueryContext(ctx, selectAllManagersSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query managers: %w", err)
 	}
@@ -127,11 +106,7 @@ func (r *Repository) ResolveManager(ctx context.Context, query string) (*Manager
 	}
 	mRows.Close()
 
-	aRows, err := r.db.QueryContext(ctx, `
-		SELECT manager_id, sleeper_user_id, display_name, COALESCE(username, '')
-		FROM manager_sleeper_aliases
-		ORDER BY sleeper_user_id ASC
-	`)
+	aRows, err := r.db.QueryContext(ctx, selectAllManagerAliasesSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query manager aliases: %w", err)
 	}
@@ -164,11 +139,7 @@ func (r *Repository) ResolveManager(ctx context.Context, query string) (*Manager
 	}
 	aRows.Close()
 
-	tRows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT manager_id, team_name
-		FROM season_teams
-		WHERE manager_id IS NOT NULL AND team_name IS NOT NULL AND TRIM(team_name) != ''
-	`)
+	tRows, err := r.db.QueryContext(ctx, selectDistinctManagerTeamNamesSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query team names: %w", err)
 	}
@@ -296,28 +267,7 @@ func (r *Repository) ResolvePlayer(ctx context.Context, query string) (*PlayerIn
 	qLower := strings.ToLower(q)
 	qNorm := normalizeToken(q)
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT
-			p.player_id,
-			p.full_name,
-			COALESCE(p.position, ''),
-			COALESCE(p.nfl_team, ''),
-			COALESCE(p.status, ''),
-			COALESCE(p.injury_status, ''),
-			p.age,
-			p.years_exp,
-			COALESCE(p.search_rank, 9999999) AS search_rank,
-			(
-				CASE WHEN EXISTS (SELECT 1 FROM team_week_players twp WHERE twp.player_id = p.player_id) THEN 1 ELSE 0 END +
-				CASE WHEN EXISTS (SELECT 1 FROM draft_picks dp WHERE dp.player_id = p.player_id) THEN 1 ELSE 0 END +
-				CASE WHEN EXISTS (SELECT 1 FROM transaction_assets ta WHERE ta.player_id = p.player_id) THEN 1 ELSE 0 END
-			) AS league_relevance
-		FROM players p
-		WHERE LOWER(p.full_name) LIKE ?
-		   OR LOWER(COALESCE(p.search_full_name, '')) LIKE ?
-		ORDER BY league_relevance DESC, search_rank ASC, p.full_name ASC
-		LIMIT 50
-	`, "%"+qLower+"%", "%"+qNorm+"%")
+	rows, err := r.db.QueryContext(ctx, searchPlayersByNameSQL, "%"+qLower+"%", "%"+qNorm+"%")
 	if err != nil {
 		return nil, fmt.Errorf("search players: %w", err)
 	}
@@ -395,15 +345,7 @@ func (r *Repository) ResolvePlayer(ctx context.Context, query string) (*PlayerIn
 	}
 
 	// 3. Fallback fuzzy match over league-active players (handles minor typos like "Patrick Mahones").
-	activeRows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT
-			p.player_id, p.full_name, COALESCE(p.position, ''), COALESCE(p.nfl_team, ''),
-			COALESCE(p.status, ''), COALESCE(p.injury_status, ''), p.age, p.years_exp
-		FROM players p
-		WHERE EXISTS (SELECT 1 FROM team_week_players twp WHERE twp.player_id = p.player_id)
-		   OR EXISTS (SELECT 1 FROM draft_picks dp WHERE dp.player_id = p.player_id)
-		   OR EXISTS (SELECT 1 FROM transaction_assets ta WHERE ta.player_id = p.player_id)
-	`)
+	activeRows, err := r.db.QueryContext(ctx, selectLeagueActivePlayersSQL)
 	if err != nil {
 		return nil, fmt.Errorf("fuzzy search players: %w", err)
 	}
@@ -453,13 +395,7 @@ func (r *Repository) getPlayerByID(ctx context.Context, playerID string) (*Playe
 		age      sql.NullInt64
 		yearsExp sql.NullInt64
 	)
-	err := r.db.QueryRowContext(ctx, `
-		SELECT
-			player_id, full_name, COALESCE(position, ''), COALESCE(nfl_team, ''),
-			COALESCE(status, ''), COALESCE(injury_status, ''), age, years_exp
-		FROM players
-		WHERE player_id = ?
-	`, playerID).Scan(
+	err := r.db.QueryRowContext(ctx, selectPlayerByIDSQL, playerID).Scan(
 		&p.PlayerID, &p.FullName, &p.Position, &p.NFLTeam,
 		&p.Status, &p.InjuryStatus, &age, &yearsExp,
 	)

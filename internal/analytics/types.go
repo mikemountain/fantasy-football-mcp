@@ -162,35 +162,35 @@ type ManagerSeasonStat struct {
 }
 
 type ManagerCareerStats struct {
-	Manager            ManagerInfo         `json:"manager"`
-	IncludeSupplemental bool               `json:"include_supplemental"`
-	GameScope          GameScope           `json:"game_scope"`
-	SeasonsPlayed      int                 `json:"seasons_played"`
-	CompletedSeasons   int                 `json:"completed_seasons"`
-	Championships      int                 `json:"championships"`
-	PlayoffAppearances int                 `json:"playoff_appearances"`
-	BestFinish         *int                `json:"best_finish,omitempty"`
-	WorstFinish        *int                `json:"worst_finish,omitempty"`
-	Wins               int                 `json:"wins"`
-	Losses             int                 `json:"losses"`
-	Ties               int                 `json:"ties"`
-	WinPct             float64             `json:"win_pct"`
-	RegularWins        int                 `json:"regular_wins"`
-	RegularLosses      int                 `json:"regular_losses"`
-	RegularTies        int                 `json:"regular_ties"`
-	PlayoffWins        int                 `json:"playoff_wins"`
-	PlayoffLosses      int                 `json:"playoff_losses"`
-	PlayoffTies        int                 `json:"playoff_ties"`
-	AllPlayWins        int                 `json:"all_play_wins"`
-	AllPlayLosses      int                 `json:"all_play_losses"`
-	AllPlayTies        int                 `json:"all_play_ties"`
-	AllPlayWinPct      float64             `json:"all_play_win_pct"`
-	PointsFor          float64             `json:"points_for"`
-	PointsAgainst      float64             `json:"points_against"`
-	PointsPerGame      float64             `json:"points_per_game"`
-	AvgBenchPoints     float64             `json:"avg_bench_points"`
-	LineupEfficiency   *float64            `json:"lineup_efficiency,omitempty"`
-	Seasons            []ManagerSeasonStat `json:"seasons"`
+	Manager             ManagerInfo         `json:"manager"`
+	IncludeSupplemental bool                `json:"include_supplemental"`
+	GameScope           GameScope           `json:"game_scope"`
+	SeasonsPlayed       int                 `json:"seasons_played"`
+	CompletedSeasons    int                 `json:"completed_seasons"`
+	Championships       int                 `json:"championships"`
+	PlayoffAppearances  int                 `json:"playoff_appearances"`
+	BestFinish          *int                `json:"best_finish,omitempty"`
+	WorstFinish         *int                `json:"worst_finish,omitempty"`
+	Wins                int                 `json:"wins"`
+	Losses              int                 `json:"losses"`
+	Ties                int                 `json:"ties"`
+	WinPct              float64             `json:"win_pct"`
+	RegularWins         int                 `json:"regular_wins"`
+	RegularLosses       int                 `json:"regular_losses"`
+	RegularTies         int                 `json:"regular_ties"`
+	PlayoffWins         int                 `json:"playoff_wins"`
+	PlayoffLosses       int                 `json:"playoff_losses"`
+	PlayoffTies         int                 `json:"playoff_ties"`
+	AllPlayWins         int                 `json:"all_play_wins"`
+	AllPlayLosses       int                 `json:"all_play_losses"`
+	AllPlayTies         int                 `json:"all_play_ties"`
+	AllPlayWinPct       float64             `json:"all_play_win_pct"`
+	PointsFor           float64             `json:"points_for"`
+	PointsAgainst       float64             `json:"points_against"`
+	PointsPerGame       float64             `json:"points_per_game"`
+	AvgBenchPoints      float64             `json:"avg_bench_points"`
+	LineupEfficiency    *float64            `json:"lineup_efficiency,omitempty"`
+	Seasons             []ManagerSeasonStat `json:"seasons"`
 }
 
 type LeaderboardOptions struct {
@@ -616,17 +616,17 @@ type FAABStatsOptions struct {
 }
 
 type ManagerFAABSummary struct {
-	ManagerID       string  `json:"manager_id"`
-	CanonicalName   string  `json:"canonical_name"`
-	Seasons         int     `json:"seasons"`
-	WinningBids     int     `json:"winning_bids"`
-	TotalSpent      int     `json:"total_spent"`
-	AvgWinningBid   float64 `json:"avg_winning_bid"`
-	MaxWinningBid   int     `json:"max_winning_bid"`
-	ZeroDollarAdds  int     `json:"zero_dollar_adds"`
-	FailedBids      int     `json:"failed_bids"`
-	TotalFailedBid  int     `json:"total_failed_bid"`
-	MaxFailedBid    int     `json:"max_failed_bid"`
+	ManagerID      string  `json:"manager_id"`
+	CanonicalName  string  `json:"canonical_name"`
+	Seasons        int     `json:"seasons"`
+	WinningBids    int     `json:"winning_bids"`
+	TotalSpent     int     `json:"total_spent"`
+	AvgWinningBid  float64 `json:"avg_winning_bid"`
+	MaxWinningBid  int     `json:"max_winning_bid"`
+	ZeroDollarAdds int     `json:"zero_dollar_adds"`
+	FailedBids     int     `json:"failed_bids"`
+	TotalFailedBid int     `json:"total_failed_bid"`
+	MaxFailedBid   int     `json:"max_failed_bid"`
 }
 
 type FAABBidRecord struct {
@@ -746,8 +746,11 @@ type PlayerLeagueHistory struct {
 // ============================================================================
 
 const (
-	DefaultReadOnlyMaxRows = 200
-	DefaultReadOnlyTimeout = 5 * time.Second
+	DefaultTransactionsLimit = 100
+	MaxTransactionsLimit     = 500
+	DefaultReadOnlyMaxRows   = 200
+	DefaultReadOnlyTimeout   = 5 * time.Second
+	MaxReadOnlyTimeout       = 30 * time.Second
 )
 
 type ReadOnlySQLOptions struct {

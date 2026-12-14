@@ -28,14 +28,7 @@ type leagueRow struct {
 }
 
 func (v *Verifier) loadLeagues(ctx context.Context) ([]leagueRow, error) {
-	rows, err := v.db.QueryContext(ctx, `
-		SELECT
-			league_id, season, name, status, previous_league_id,
-			is_supplemental, total_rosters, start_week,
-			playoff_week_start, final_leg, playoff_teams, playoff_type
-		FROM leagues
-		ORDER BY season ASC, league_id ASC
-	`)
+	rows, err := v.db.QueryContext(ctx, selectLeaguesSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +52,7 @@ func (v *Verifier) loadLeagues(ctx context.Context) ([]leagueRow, error) {
 func (v *Verifier) loadRawPayload(ctx context.Context, endpoint string) ([]byte, bool, error) {
 	var payload string
 	err := v.db.QueryRowContext(ctx,
-		`SELECT payload_json FROM raw_sleeper_payloads WHERE endpoint = ?`,
+		selectRawPayloadByEndpointSQL,
 		endpoint,
 	).Scan(&payload)
 	if err == sql.ErrNoRows {
@@ -94,9 +87,7 @@ func (v *Verifier) checkSeasonCoverage(ctx context.Context) (CheckResult, error)
 
 	// Count raw /league/{id} endpoints in Bronze table.
 	rawLeagueIDs := make(map[string]bool)
-	rows, err := v.db.QueryContext(ctx, `
-		SELECT endpoint FROM raw_sleeper_payloads WHERE endpoint LIKE '/league/%'
-	`)
+	rows, err := v.db.QueryContext(ctx, selectRawLeagueEndpointsSQL)
 	if err != nil {
 		return res, fmt.Errorf("query raw leagues: %w", err)
 	}
@@ -119,9 +110,7 @@ func (v *Verifier) checkSeasonCoverage(ctx context.Context) (CheckResult, error)
 
 	// Load season_teams counts per league.
 	teamCounts := make(map[string]int)
-	tcRows, err := v.db.QueryContext(ctx, `
-		SELECT league_id, COUNT(*) FROM season_teams GROUP BY league_id
-	`)
+	tcRows, err := v.db.QueryContext(ctx, countSeasonTeamsByLeagueSQL)
 	if err != nil {
 		return res, fmt.Errorf("count season_teams: %w", err)
 	}
@@ -356,104 +345,44 @@ func (v *Verifier) checkIdentityContinuity(ctx context.Context) (CheckResult, er
 		query string
 	}{
 		{
-			code: "SEASON_TEAMS_MISSING_MANAGER",
-			desc: "season_teams row with NULL or dangling manager_id",
-			query: `
-				SELECT l.season, st.league_id, 0, st.roster_id, COALESCE(st.owner_user_id, ''), COALESCE(st.manager_id, '')
-				FROM season_teams st
-				JOIN leagues l ON l.league_id = st.league_id
-				LEFT JOIN managers m ON m.manager_id = st.manager_id
-				WHERE st.manager_id IS NULL OR m.manager_id IS NULL
-				ORDER BY l.season, st.roster_id
-			`,
+			code:  "SEASON_TEAMS_MISSING_MANAGER",
+			desc:  "season_teams row with NULL or dangling manager_id",
+			query: danglingSeasonTeamsMissingManagerSQL,
 		},
 		{
-			code: "SEASON_TEAMS_ALIAS_MISMATCH",
-			desc: "season_teams manager_id does not match manager_sleeper_aliases for owner_user_id",
-			query: `
-				SELECT l.season, st.league_id, 0, st.roster_id, st.owner_user_id, COALESCE(st.manager_id, '')
-				FROM season_teams st
-				JOIN leagues l ON l.league_id = st.league_id
-				LEFT JOIN manager_sleeper_aliases a ON a.sleeper_user_id = st.owner_user_id
-				WHERE st.owner_user_id IS NOT NULL
-				  AND (a.manager_id IS NULL OR a.manager_id != st.manager_id)
-				ORDER BY l.season, st.roster_id
-			`,
+			code:  "SEASON_TEAMS_ALIAS_MISMATCH",
+			desc:  "season_teams manager_id does not match manager_sleeper_aliases for owner_user_id",
+			query: danglingSeasonTeamsAliasMismatchSQL,
 		},
 		{
-			code: "TEAM_WEEKS_MISSING_MANAGER",
-			desc: "team_weeks row with NULL or dangling manager_id",
-			query: `
-				SELECT l.season, tw.league_id, tw.week, tw.roster_id, '', COALESCE(tw.manager_id, '')
-				FROM team_weeks tw
-				JOIN leagues l ON l.league_id = tw.league_id
-				LEFT JOIN managers m ON m.manager_id = tw.manager_id
-				WHERE tw.manager_id IS NULL OR m.manager_id IS NULL
-				ORDER BY l.season, tw.week, tw.roster_id
-			`,
+			code:  "TEAM_WEEKS_MISSING_MANAGER",
+			desc:  "team_weeks row with NULL or dangling manager_id",
+			query: danglingTeamWeeksMissingManagerSQL,
 		},
 		{
-			code: "TEAM_WEEKS_OPPONENT_MISSING_MANAGER",
-			desc: "team_weeks row with opponent_roster_id set but NULL/dangling opponent_manager_id",
-			query: `
-				SELECT l.season, tw.league_id, tw.week, tw.roster_id, '', COALESCE(tw.opponent_manager_id, '')
-				FROM team_weeks tw
-				JOIN leagues l ON l.league_id = tw.league_id
-				LEFT JOIN managers m ON m.manager_id = tw.opponent_manager_id
-				WHERE tw.opponent_roster_id IS NOT NULL
-				  AND (tw.opponent_manager_id IS NULL OR m.manager_id IS NULL)
-				ORDER BY l.season, tw.week, tw.roster_id
-			`,
+			code:  "TEAM_WEEKS_OPPONENT_MISSING_MANAGER",
+			desc:  "team_weeks row with opponent_roster_id set but NULL/dangling opponent_manager_id",
+			query: danglingTeamWeeksOpponentMissingManagerSQL,
 		},
 		{
-			code: "DRAFT_PICKS_MISSING_MANAGER",
-			desc: "draft_picks row with NULL or dangling manager_id",
-			query: `
-				SELECT l.season, dp.league_id, dp.pick_no, dp.roster_id, COALESCE(dp.picked_by_user_id, ''), COALESCE(dp.manager_id, '')
-				FROM draft_picks dp
-				JOIN leagues l ON l.league_id = dp.league_id
-				LEFT JOIN managers m ON m.manager_id = dp.manager_id
-				WHERE dp.manager_id IS NULL OR m.manager_id IS NULL
-				ORDER BY l.season, dp.pick_no
-			`,
+			code:  "DRAFT_PICKS_MISSING_MANAGER",
+			desc:  "draft_picks row with NULL or dangling manager_id",
+			query: danglingDraftPicksMissingManagerSQL,
 		},
 		{
-			code: "DRAFT_PICKS_ALIAS_MISMATCH",
-			desc: "draft_picks manager_id does not match manager_sleeper_aliases for picked_by_user_id",
-			query: `
-				SELECT l.season, dp.league_id, dp.pick_no, dp.roster_id, dp.picked_by_user_id, COALESCE(dp.manager_id, '')
-				FROM draft_picks dp
-				JOIN leagues l ON l.league_id = dp.league_id
-				LEFT JOIN manager_sleeper_aliases a ON a.sleeper_user_id = dp.picked_by_user_id
-				WHERE dp.picked_by_user_id IS NOT NULL
-				  AND (a.manager_id IS NULL OR a.manager_id != dp.manager_id)
-				ORDER BY l.season, dp.pick_no
-			`,
+			code:  "DRAFT_PICKS_ALIAS_MISMATCH",
+			desc:  "draft_picks manager_id does not match manager_sleeper_aliases for picked_by_user_id",
+			query: danglingDraftPicksAliasMismatchSQL,
 		},
 		{
-			code: "TRANSACTIONS_MISSING_CREATOR_MANAGER",
-			desc: "transactions row with NULL or dangling creator_manager_id",
-			query: `
-				SELECT l.season, t.league_id, t.week, 0, COALESCE(t.creator_user_id, ''), COALESCE(t.creator_manager_id, '')
-				FROM transactions t
-				JOIN leagues l ON l.league_id = t.league_id
-				LEFT JOIN managers m ON m.manager_id = t.creator_manager_id
-				WHERE t.creator_manager_id IS NULL OR m.manager_id IS NULL
-				ORDER BY l.season, t.week, t.transaction_id
-			`,
+			code:  "TRANSACTIONS_MISSING_CREATOR_MANAGER",
+			desc:  "transactions row with NULL or dangling creator_manager_id",
+			query: danglingTransactionsMissingCreatorManagerSQL,
 		},
 		{
-			code: "TRANSACTIONS_ALIAS_MISMATCH",
-			desc: "transactions creator_manager_id does not match manager_sleeper_aliases for creator_user_id",
-			query: `
-				SELECT l.season, t.league_id, t.week, 0, t.creator_user_id, COALESCE(t.creator_manager_id, '')
-				FROM transactions t
-				JOIN leagues l ON l.league_id = t.league_id
-				LEFT JOIN manager_sleeper_aliases a ON a.sleeper_user_id = t.creator_user_id
-				WHERE t.creator_user_id IS NOT NULL
-				  AND (a.manager_id IS NULL OR a.manager_id != t.creator_manager_id)
-				ORDER BY l.season, t.week, t.transaction_id
-			`,
+			code:  "TRANSACTIONS_ALIAS_MISMATCH",
+			desc:  "transactions creator_manager_id does not match manager_sleeper_aliases for creator_user_id",
+			query: danglingTransactionsAliasMismatchSQL,
 		},
 	}
 
@@ -505,12 +434,7 @@ func (v *Verifier) checkIdentityContinuity(ctx context.Context) (CheckResult, er
 		for _, uid := range ae.UserIDs {
 			var mgrID, displayName string
 			var username sql.NullString
-			err := v.db.QueryRowContext(ctx, `
-				SELECT a.manager_id, a.display_name, a.username
-				FROM manager_sleeper_aliases a
-				JOIN managers m ON m.manager_id = a.manager_id
-				WHERE a.sleeper_user_id = ?
-			`, uid).Scan(&mgrID, &displayName, &username)
+			err := v.db.QueryRowContext(ctx, selectAliasManagerSQL, uid).Scan(&mgrID, &displayName, &username)
 			if err == sql.ErrNoRows {
 				res.addFinding(Finding{
 					Status:  StatusFail,
@@ -553,13 +477,7 @@ func (v *Verifier) checkIdentityContinuity(ctx context.Context) (CheckResult, er
 		// Verify this canonical manager_id appears across expected season range in season_teams.
 		if ae.StartSeason > 0 && ae.EndSeason >= ae.StartSeason {
 			seasonPresent := make(map[int]bool)
-			sRows, err := v.db.QueryContext(ctx, `
-				SELECT DISTINCT l.season
-				FROM season_teams st
-				JOIN leagues l ON l.league_id = st.league_id
-				WHERE st.manager_id = ?
-				  AND l.season BETWEEN ? AND ?
-			`, canonicalMgrID, ae.StartSeason, ae.EndSeason)
+			sRows, err := v.db.QueryContext(ctx, selectManagerSeasonsInRangeSQL, canonicalMgrID, ae.StartSeason, ae.EndSeason)
 			if err != nil {
 				return res, err
 			}
@@ -596,17 +514,7 @@ func (v *Verifier) checkIdentityContinuity(ctx context.Context) (CheckResult, er
 		distinctEraMgrs := make(map[string]bool)
 
 		for _, era := range fc.Eras {
-			rows, err := v.db.QueryContext(ctx, `
-				SELECT l.season, l.league_id, COALESCE(st.manager_id, ''), COALESCE(m.canonical_name, ''),
-				       COALESCE(a.display_name, ''), COALESCE(a.username, '')
-				FROM season_teams st
-				JOIN leagues l ON l.league_id = st.league_id
-				LEFT JOIN managers m ON m.manager_id = st.manager_id
-				LEFT JOIN manager_sleeper_aliases a ON a.sleeper_user_id = st.owner_user_id
-				WHERE st.roster_id = ?
-				  AND l.season BETWEEN ? AND ?
-				ORDER BY l.season ASC
-			`, fc.RosterID, era.StartSeason, era.EndSeason)
+			rows, err := v.db.QueryContext(ctx, selectFranchiseEraSeasonsSQL, fc.RosterID, era.StartSeason, era.EndSeason)
 			if err != nil {
 				return res, err
 			}
@@ -793,24 +701,7 @@ func (v *Verifier) checkRegularSeasonReconciliation(ctx context.Context) (CheckR
 		}
 
 		// Compare season_teams against aggregated regular-season team_weeks.
-		rows, err := v.db.QueryContext(ctx, `
-			SELECT
-				st.roster_id,
-				st.wins, st.losses, st.ties, st.fpts,
-				COALESCE(SUM(CASE WHEN tw.result = 'W' THEN 1 ELSE 0 END), 0) AS calc_w,
-				COALESCE(SUM(CASE WHEN tw.result = 'L' THEN 1 ELSE 0 END), 0) AS calc_l,
-				COALESCE(SUM(CASE WHEN tw.result = 'T' THEN 1 ELSE 0 END), 0) AS calc_t,
-				COALESCE(SUM(tw.effective_points), 0.0) AS calc_fpts,
-				COUNT(tw.week) AS reg_weeks
-			FROM season_teams st
-			LEFT JOIN team_weeks tw
-				ON tw.league_id = st.league_id
-				AND tw.roster_id = st.roster_id
-				AND tw.week BETWEEN ? AND ?
-			WHERE st.league_id = ?
-			GROUP BY st.roster_id
-			ORDER BY st.roster_id ASC
-		`, l.startWeek, regEndWeek, l.leagueID)
+		rows, err := v.db.QueryContext(ctx, reconcileRegularSeasonSQL, l.startWeek, regEndWeek, l.leagueID)
 		if err != nil {
 			return res, fmt.Errorf("reconcile season %d: %w", l.season, err)
 		}
@@ -935,25 +826,7 @@ func (v *Verifier) checkRegularSeasonReconciliation(ctx context.Context) (CheckR
 
 	// Flag any week where team_weeks.points != sum(team_week_players.points for is_starter = 1)
 	// unless custom_points is set.
-	starterRows, err := v.db.QueryContext(ctx, `
-		SELECT
-			l.season,
-			tw.league_id,
-			tw.week,
-			tw.roster_id,
-			tw.points,
-			COALESCE(SUM(CASE WHEN twp.is_starter = 1 THEN twp.points ELSE 0.0 END), 0.0) AS starter_sum
-		FROM team_weeks tw
-		JOIN leagues l ON l.league_id = tw.league_id
-		LEFT JOIN team_week_players twp
-			ON twp.league_id = tw.league_id
-			AND twp.week = tw.week
-			AND twp.roster_id = tw.roster_id
-		WHERE tw.custom_points IS NULL
-		GROUP BY tw.league_id, tw.week, tw.roster_id
-		HAVING ABS(tw.points - COALESCE(SUM(CASE WHEN twp.is_starter = 1 THEN twp.points ELSE 0.0 END), 0.0)) > ?
-		ORDER BY l.season ASC, tw.week ASC, tw.roster_id ASC
-	`, starterTol)
+	starterRows, err := v.db.QueryContext(ctx, selectStarterPointsSumMismatchesSQL, starterTol)
 	if err != nil {
 		return res, fmt.Errorf("starter sum check: %w", err)
 	}
@@ -1036,9 +909,7 @@ func (v *Verifier) checkPlayoffBracketReconciliation(ctx context.Context) (Check
 				}
 			}
 			var dbCount int
-			if err := v.db.QueryRowContext(ctx, `
-				SELECT COUNT(*) FROM bracket_matches WHERE league_id = ? AND bracket_type = ?
-			`, l.leagueID, bt).Scan(&dbCount); err != nil {
+			if err := v.db.QueryRowContext(ctx, countBracketMatchesByTypeSQL, l.leagueID, bt).Scan(&dbCount); err != nil {
 				return res, err
 			}
 			if rawCount != dbCount {
@@ -1058,11 +929,7 @@ func (v *Verifier) checkPlayoffBracketReconciliation(ctx context.Context) (Check
 			rosterID int
 		}
 		twPoints := make(map[wkRoster]float64)
-		twRows, err := v.db.QueryContext(ctx, `
-			SELECT week, roster_id, effective_points
-			FROM team_weeks
-			WHERE league_id = ?
-		`, l.leagueID)
+		twRows, err := v.db.QueryContext(ctx, selectLeagueTeamWeekPointsSQL, l.leagueID)
 		if err != nil {
 			return res, err
 		}
@@ -1088,11 +955,7 @@ func (v *Verifier) checkPlayoffBracketReconciliation(ctx context.Context) (Check
 			rMax int
 		}
 		actualMatchups := make(map[matchupPair]bool)
-		mRows, err := v.db.QueryContext(ctx, `
-			SELECT week, team1_roster_id, team2_roster_id
-			FROM matchups
-			WHERE league_id = ? AND team2_roster_id IS NOT NULL
-		`, l.leagueID)
+		mRows, err := v.db.QueryContext(ctx, selectLeagueMatchupPairsSQL, l.leagueID)
 		if err != nil {
 			return res, err
 		}
@@ -1114,15 +977,7 @@ func (v *Verifier) checkPlayoffBracketReconciliation(ctx context.Context) (Check
 		mRows.Close()
 
 		// Audit every bracket_matches row.
-		bRows, err := v.db.QueryContext(ctx, `
-			SELECT
-				bracket_type, match_num, round, week,
-				t1_roster_id, t2_roster_id, winner_roster_id, loser_roster_id,
-				placement_rank, t1_original_roster_id, t2_original_roster_id
-			FROM bracket_matches
-			WHERE league_id = ?
-			ORDER BY bracket_type ASC, round ASC, match_num ASC
-		`, l.leagueID)
+		bRows, err := v.db.QueryContext(ctx, selectLeagueBracketMatchesSQL, l.leagueID)
 		if err != nil {
 			return res, err
 		}
@@ -1287,12 +1142,7 @@ func (v *Verifier) checkPlayoffBracketReconciliation(ctx context.Context) (Check
 		bRows.Close()
 
 		// Verify champion and final_standing 1..total_rosters for this completed season.
-		stRows, err := v.db.QueryContext(ctx, `
-			SELECT roster_id, final_standing, is_champion
-			FROM season_teams
-			WHERE league_id = ?
-			ORDER BY roster_id ASC
-		`, l.leagueID)
+		stRows, err := v.db.QueryContext(ctx, selectLeagueFinalStandingsSQL, l.leagueID)
 		if err != nil {
 			return res, err
 		}
@@ -1415,17 +1265,7 @@ func (v *Verifier) checkDraftAndKeeperSanity(ctx context.Context) (CheckResult, 
 		Status: StatusPass,
 	}
 
-	rows, err := v.db.QueryContext(ctx, `
-		SELECT
-			d.draft_id, d.league_id, l.season, d.status, d.rounds, d.teams, l.total_rosters,
-			COUNT(dp.pick_no) AS pick_count,
-			COALESCE(SUM(CASE WHEN dp.is_keeper = 1 THEN 1 ELSE 0 END), 0) AS keeper_count
-		FROM drafts d
-		JOIN leagues l ON l.league_id = d.league_id
-		LEFT JOIN draft_picks dp ON dp.draft_id = d.draft_id
-		GROUP BY d.draft_id
-		ORDER BY l.season ASC, d.draft_id ASC
-	`)
+	rows, err := v.db.QueryContext(ctx, selectDraftSummariesSQL)
 	if err != nil {
 		return res, fmt.Errorf("query drafts: %w", err)
 	}
@@ -1577,13 +1417,7 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 
 	// 6a. Verify both complete and failed transactions exist in the DB.
 	var completeTx, failedTx, totalTx int
-	if err := v.db.QueryRowContext(ctx, `
-		SELECT
-			COUNT(*),
-			COALESCE(SUM(CASE WHEN status = 'complete' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0)
-		FROM transactions
-	`).Scan(&totalTx, &completeTx, &failedTx); err != nil {
+	if err := v.db.QueryRowContext(ctx, countTransactionsByStatusSQL).Scan(&totalTx, &completeTx, &failedTx); err != nil {
 		return res, fmt.Errorf("count transactions: %w", err)
 	}
 
@@ -1604,16 +1438,11 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 
 	// If season 2025 is present, verify failed waiver bids were preserved in 2025 specifically.
 	var has2025, failed2025Waivers int
-	if err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM leagues WHERE season = 2025`).Scan(&has2025); err != nil {
+	if err := v.db.QueryRowContext(ctx, countLeaguesBySeason2025SQL).Scan(&has2025); err != nil {
 		return res, err
 	}
 	if has2025 > 0 {
-		if err := v.db.QueryRowContext(ctx, `
-			SELECT COUNT(*)
-			FROM transactions t
-			JOIN leagues l ON l.league_id = t.league_id
-			WHERE l.season = 2025 AND t.type = 'waiver' AND t.status = 'failed'
-		`).Scan(&failed2025Waivers); err != nil {
+		if err := v.db.QueryRowContext(ctx, countFailed2025WaiversSQL).Scan(&failed2025Waivers); err != nil {
 			return res, err
 		}
 		if failed2025Waivers == 0 {
@@ -1633,11 +1462,7 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 	}
 	for _, l := range leagues {
 		prefix := fmt.Sprintf("/league/%s/transactions/", l.leagueID)
-		rows, err := v.db.QueryContext(ctx, `
-			SELECT endpoint, payload_json
-			FROM raw_sleeper_payloads
-			WHERE endpoint LIKE ?
-		`, prefix+"%")
+		rows, err := v.db.QueryContext(ctx, selectRawPayloadsByPrefixSQL, prefix+"%")
 		if err != nil {
 			return res, err
 		}
@@ -1676,9 +1501,7 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 		rows.Close()
 
 		var dbTxCount int
-		if err := v.db.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM transactions WHERE league_id = ?
-		`, l.leagueID).Scan(&dbTxCount); err != nil {
+		if err := v.db.QueryRowContext(ctx, countLeagueTransactionsSQL, l.leagueID).Scan(&dbTxCount); err != nil {
 			return res, err
 		}
 		if dbTxCount != len(rawTxIDs) {
@@ -1702,37 +1525,17 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 		{
 			code:  "MISSING_PLAYER_IN_TEAM_WEEK_PLAYERS",
 			table: "team_week_players",
-			query: `
-				SELECT DISTINCT twp.player_id
-				FROM team_week_players twp
-				LEFT JOIN players p ON p.player_id = twp.player_id
-				WHERE p.player_id IS NULL
-				ORDER BY twp.player_id
-			`,
+			query: missingPlayersTeamWeekPlayersSQL,
 		},
 		{
 			code:  "MISSING_PLAYER_IN_DRAFT_PICKS",
 			table: "draft_picks",
-			query: `
-				SELECT DISTINCT dp.player_id
-				FROM draft_picks dp
-				LEFT JOIN players p ON p.player_id = dp.player_id
-				WHERE p.player_id IS NULL
-				  AND (dp.player_name_snapshot IS NULL OR TRIM(dp.player_name_snapshot) = '')
-				ORDER BY dp.player_id
-			`,
+			query: missingPlayersDraftPicksSQL,
 		},
 		{
 			code:  "MISSING_PLAYER_IN_TRANSACTION_ASSETS",
 			table: "transaction_assets",
-			query: `
-				SELECT DISTINCT ta.player_id
-				FROM transaction_assets ta
-				LEFT JOIN players p ON p.player_id = ta.player_id
-				WHERE ta.player_id IS NOT NULL
-				  AND p.player_id IS NULL
-				ORDER BY ta.player_id
-			`,
+			query: missingPlayersTransactionAssetsSQL,
 		},
 	}
 
@@ -1767,18 +1570,7 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 
 	// Also check if any referenced player_id is a stub lacking position/name (i.e. full_name == player_id AND position IS NULL),
 	// which indicates a player missing from /players/nfl without a draft snapshot fallback.
-	stubRows, err := v.db.QueryContext(ctx, `
-		SELECT p.player_id
-		FROM players p
-		WHERE p.full_name = p.player_id
-		  AND p.position IS NULL
-		  AND (
-			EXISTS (SELECT 1 FROM team_week_players twp WHERE twp.player_id = p.player_id)
-			OR EXISTS (SELECT 1 FROM transaction_assets ta WHERE ta.player_id = p.player_id)
-			OR EXISTS (SELECT 1 FROM draft_picks dp WHERE dp.player_id = p.player_id AND (dp.player_name_snapshot IS NULL OR TRIM(dp.player_name_snapshot) = ''))
-		  )
-		ORDER BY p.player_id
-	`)
+	stubRows, err := v.db.QueryContext(ctx, selectUnresolvedStubPlayersSQL)
 	if err != nil {
 		return res, err
 	}
@@ -1806,7 +1598,7 @@ func (v *Verifier) checkTransactionsAndPlayers(ctx context.Context) (CheckResult
 	}
 
 	var playersCount int
-	_ = v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM players`).Scan(&playersCount)
+	_ = v.db.QueryRowContext(ctx, countPlayersSQL).Scan(&playersCount)
 
 	res.Summary = fmt.Sprintf("transactions=%d (complete=%d, failed=%d), players=%d (%d findings)",
 		totalTx, completeTx, failedTx, playersCount, len(res.Findings))
@@ -1830,14 +1622,7 @@ func (v *Verifier) checkOptimalLineupSanity(ctx context.Context) (CheckResult, e
 	}
 
 	var totalChecked, customBoostedSkipped int
-	rows, err := v.db.QueryContext(ctx, `
-		SELECT
-			l.season, tw.league_id, tw.week, tw.roster_id,
-			tw.points, tw.custom_points, tw.effective_points, tw.optimal_points
-		FROM team_weeks tw
-		JOIN leagues l ON l.league_id = tw.league_id
-		ORDER BY l.season ASC, tw.week ASC, tw.roster_id ASC
-	`)
+	rows, err := v.db.QueryContext(ctx, selectTeamWeeksForOptimalSanitySQL)
 	if err != nil {
 		return res, fmt.Errorf("query team_weeks for optimal sanity: %w", err)
 	}

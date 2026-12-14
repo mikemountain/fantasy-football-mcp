@@ -34,6 +34,12 @@ func TestLoadRepoDefaultConfig(t *testing.T) {
 	if got := cfg.CanonicalManagerID("999999"); got != "999999" {
 		t.Errorf("CanonicalManagerID(unaliased) = %q, want %q", got, "999999")
 	}
+	if got := cfg.ResolveTeamName("720676143149195264", 1, "raw"); got != "Mike's 2021 Squad" {
+		t.Errorf("ResolveTeamName(overridden) = %q, want %q", got, "Mike's 2021 Squad")
+	}
+	if got := cfg.ResolveTeamName("720676143149195264", 99, "Original Name"); got != "Original Name" {
+		t.Errorf("ResolveTeamName(unoverridden) = %q, want %q", got, "Original Name")
+	}
 }
 
 func TestLoadOverridesPrecedence(t *testing.T) {
@@ -169,6 +175,21 @@ func TestValidationErrors(t *testing.T) {
 			name:    "unknown field",
 			json:    `{"root_league_id": "123", "db_path": "data/league.db", "extra_field": true}`,
 			wantErr: "unknown field",
+		},
+		{
+			name:    "malformed team_name_overrides key",
+			json:    `{"root_league_id": "123", "team_name_overrides": {"badkey": "Clean"}, "db_path": "data/league.db"}`,
+			wantErr: "<league_id>:<roster_id>",
+		},
+		{
+			name:    "invalid roster_id in team_name_overrides",
+			json:    `{"root_league_id": "123", "team_name_overrides": {"123:0": "Clean"}, "db_path": "data/league.db"}`,
+			wantErr: "invalid roster_id",
+		},
+		{
+			name:    "empty value in team_name_overrides",
+			json:    `{"root_league_id": "123", "team_name_overrides": {"123:1": "   "}, "db_path": "data/league.db"}`,
+			wantErr: "must not be empty",
 		},
 	}
 

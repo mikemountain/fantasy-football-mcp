@@ -75,12 +75,12 @@ func OpenReadOnly(ctx context.Context, dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping read-only sqlite db %q: %w", dbPath, err)
 	}
 
-	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = ON;"); err != nil {
+	if _, err := conn.ExecContext(ctx, pragmaQueryOnlyOnSQL); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("enable query_only on %q: %w", dbPath, err)
 	}
 	var queryOnly int
-	if err := conn.QueryRowContext(ctx, "PRAGMA query_only;").Scan(&queryOnly); err != nil {
+	if err := conn.QueryRowContext(ctx, pragmaQueryOnlyCheckSQL).Scan(&queryOnly); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("verify query_only on %q: %w", dbPath, err)
 	}
@@ -162,29 +162,29 @@ func buildDSN(dbPath string) string {
 
 func enforcePragmas(ctx context.Context, conn *sql.DB, isMemory bool) error {
 	var journalMode string
-	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode = WAL;").Scan(&journalMode); err != nil {
+	if err := conn.QueryRowContext(ctx, pragmaJournalModeWALSQL).Scan(&journalMode); err != nil {
 		return fmt.Errorf("set journal_mode=WAL: %w", err)
 	}
 	if !isMemory && !strings.EqualFold(journalMode, journalModeWAL) {
 		return fmt.Errorf("expected journal_mode=%q, got %q", journalModeWAL, journalMode)
 	}
 
-	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON;"); err != nil {
+	if _, err := conn.ExecContext(ctx, pragmaForeignKeysOnSQL); err != nil {
 		return fmt.Errorf("set foreign_keys=ON: %w", err)
 	}
 	var foreignKeys int
-	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys;").Scan(&foreignKeys); err != nil {
+	if err := conn.QueryRowContext(ctx, pragmaForeignKeysCheckSQL).Scan(&foreignKeys); err != nil {
 		return fmt.Errorf("read foreign_keys: %w", err)
 	}
 	if foreignKeys != 1 {
 		return fmt.Errorf("expected foreign_keys=1, got %d", foreignKeys)
 	}
 
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d;", busyTimeoutMS)); err != nil {
+	if _, err := conn.ExecContext(ctx, pragmaBusyTimeoutSetSQL(busyTimeoutMS)); err != nil {
 		return fmt.Errorf("set busy_timeout=%d: %w", busyTimeoutMS, err)
 	}
 	var busyTimeout int
-	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout;").Scan(&busyTimeout); err != nil {
+	if err := conn.QueryRowContext(ctx, pragmaBusyTimeoutCheckSQL).Scan(&busyTimeout); err != nil {
 		return fmt.Errorf("read busy_timeout: %w", err)
 	}
 	if busyTimeout != busyTimeoutMS {

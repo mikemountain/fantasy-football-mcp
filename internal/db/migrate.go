@@ -15,12 +15,6 @@ import (
 //go:embed migrations/*.sql
 var embeddedMigrations embed.FS
 
-const createMigrationsTableSQL = `
-CREATE TABLE IF NOT EXISTS schema_migrations (
-    version TEXT PRIMARY KEY,
-    applied_at TEXT NOT NULL
-);`
-
 // Migrate runs all pending embedded SQL migrations in lexicographical order
 // and records each applied migration in schema_migrations.
 func Migrate(ctx context.Context, conn *sql.DB) error {
@@ -33,7 +27,7 @@ func AppliedMigrations(ctx context.Context, conn *sql.DB) ([]string, error) {
 		return nil, fmt.Errorf("ensure schema_migrations table: %w", err)
 	}
 
-	rows, err := conn.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version ASC")
+	rows, err := conn.QueryContext(ctx, selectAppliedMigrationsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query schema_migrations: %w", err)
 	}
@@ -111,7 +105,7 @@ func migrateFS(ctx context.Context, conn *sql.DB, fsys fs.FS, dir string) error 
 		appliedAt := time.Now().UTC().Format(time.RFC3339)
 		if _, err := tx.ExecContext(
 			ctx,
-			"INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+			insertSchemaMigrationSQL,
 			name,
 			appliedAt,
 		); err != nil {

@@ -12,32 +12,7 @@ import (
 // ListSeasons returns all leagues/seasons ordered chronologically, honoring IncludeSupplemental.
 func (r *Repository) ListSeasons(ctx context.Context, opts ListSeasonsOptions) ([]SeasonSummary, error) {
 	suppFlag := supplementalFilterInt(opts.IncludeSupplemental)
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT
-			l.league_id,
-			l.season,
-			l.name,
-			l.status,
-			l.is_supplemental,
-			l.total_rosters,
-			l.divisions_count,
-			l.start_week,
-			l.playoff_week_start,
-			l.final_leg,
-			l.playoff_teams,
-			l.max_keepers,
-			l.waiver_budget,
-			l.trade_deadline,
-			champ.manager_id,
-			champ.canonical_name,
-			champ.team_name
-		FROM leagues l
-		LEFT JOIN v_season_standings champ
-			ON champ.league_id = l.league_id
-		   AND champ.is_champion = 1
-		WHERE (? = 1 OR l.is_supplemental = 0)
-		ORDER BY l.season ASC, l.is_supplemental ASC, l.league_id ASC
-	`, suppFlag)
+	rows, err := r.db.QueryContext(ctx, selectSeasonsSummarySQL, suppFlag)
 	if err != nil {
 		return nil, fmt.Errorf("list seasons: %w", err)
 	}
@@ -110,12 +85,7 @@ func (r *Repository) loadSeasonRules(ctx context.Context, season int, leagueID s
 		return nil, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT rule_category, rule_key, is_starter, rule_value, rule_value_raw
-		FROM v_rule_changes
-		WHERE league_id = ?
-		ORDER BY rule_category ASC, is_starter DESC, rule_key ASC
-	`, ref.LeagueID)
+	rows, err := r.db.QueryContext(ctx, selectSeasonRulesSQL, ref.LeagueID)
 	if err != nil {
 		return nil, fmt.Errorf("query v_rule_changes for %s: %w", ref.LeagueID, err)
 	}
@@ -288,50 +258,7 @@ func (r *Repository) GetSeasonStandings(ctx context.Context, opts SeasonStanding
 		return nil, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT
-			vs.league_id,
-			vs.season,
-			vs.is_supplemental,
-			vs.league_name,
-			vs.division_id,
-			COALESCE(vs.division_name, ''),
-			vs.roster_id,
-			COALESCE(vs.manager_id, ''),
-			COALESCE(vs.canonical_name, ''),
-			COALESCE(vs.team_name, ''),
-			vs.wins,
-			vs.losses,
-			vs.ties,
-			vs.fpts,
-			vs.fpts_against,
-			vs.ppts,
-			vs.waiver_budget_used,
-			vs.regular_season_rank,
-			vs.final_standing,
-			vs.made_playoffs,
-			vs.is_champion,
-			COALESCE(ms.all_play_wins, 0),
-			COALESCE(ms.all_play_losses, 0),
-			COALESCE(ms.all_play_ties, 0),
-			COALESCE(ms.avg_bench_points, 0),
-			ms.lineup_efficiency,
-			COALESCE(vs.record_string, ''),
-			COALESCE(vs.streak, '')
-		FROM v_season_standings vs
-		LEFT JOIN v_manager_season_summary ms
-			ON ms.league_id = vs.league_id
-		   AND ms.roster_id = vs.roster_id
-		WHERE vs.league_id = ?
-		ORDER BY
-			CASE WHEN vs.final_standing IS NOT NULL THEN 0 ELSE 1 END ASC,
-			vs.final_standing ASC,
-			CASE WHEN vs.regular_season_rank IS NOT NULL THEN 0 ELSE 1 END ASC,
-			vs.regular_season_rank ASC,
-			vs.wins DESC,
-			vs.fpts DESC,
-			vs.roster_id ASC
-	`, ref.LeagueID)
+	rows, err := r.db.QueryContext(ctx, selectSeasonStandingsSQL, ref.LeagueID)
 	if err != nil {
 		return nil, fmt.Errorf("query season standings for %s: %w", ref.LeagueID, err)
 	}
@@ -395,45 +322,7 @@ func (r *Repository) GetPlayoffBracket(ctx context.Context, opts PlayoffBracketO
 		return nil, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT
-			bm.bracket_type,
-			bm.match_num,
-			bm.round,
-			bm.week,
-			bm.placement_rank,
-			bm.t1_roster_id,
-			COALESCE(st1.manager_id, ''),
-			COALESCE(m1.canonical_name, ''),
-			COALESCE(st1.team_name, ''),
-			tw1.effective_points,
-			bm.t2_roster_id,
-			COALESCE(st2.manager_id, ''),
-			COALESCE(m2.canonical_name, ''),
-			COALESCE(st2.team_name, ''),
-			tw2.effective_points,
-			bm.winner_roster_id,
-			COALESCE(mw.canonical_name, ''),
-			bm.loser_roster_id,
-			bm.t1_from_match,
-			bm.t1_from_outcome,
-			bm.t2_from_match,
-			bm.t2_from_outcome,
-			bm.t1_original_roster_id,
-			bm.t2_original_roster_id
-		FROM bracket_matches bm
-		LEFT JOIN season_teams st1 ON st1.league_id = bm.league_id AND st1.roster_id = bm.t1_roster_id
-		LEFT JOIN managers m1 ON m1.manager_id = st1.manager_id
-		LEFT JOIN team_weeks tw1 ON tw1.league_id = bm.league_id AND tw1.week = bm.week AND tw1.roster_id = bm.t1_roster_id
-		LEFT JOIN season_teams st2 ON st2.league_id = bm.league_id AND st2.roster_id = bm.t2_roster_id
-		LEFT JOIN managers m2 ON m2.manager_id = st2.manager_id
-		LEFT JOIN team_weeks tw2 ON tw2.league_id = bm.league_id AND tw2.week = bm.week AND tw2.roster_id = bm.t2_roster_id
-		LEFT JOIN season_teams stw ON stw.league_id = bm.league_id AND stw.roster_id = bm.winner_roster_id
-		LEFT JOIN managers mw ON mw.manager_id = stw.manager_id
-		WHERE bm.league_id = ?
-		  AND (? = '' OR bm.bracket_type = ?)
-		ORDER BY bm.bracket_type ASC, bm.round ASC, bm.match_num ASC
-	`, ref.LeagueID, bt, bt)
+	rows, err := r.db.QueryContext(ctx, selectPlayoffBracketSQL, ref.LeagueID, bt, bt)
 	if err != nil {
 		return nil, fmt.Errorf("query playoff bracket for %s: %w", ref.LeagueID, err)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -135,14 +136,25 @@ func run(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	conn, err := db.Open(ctx, cfg.DBPath)
-	if err != nil {
-		return err
+	verifyOnly := opts.verify && !opts.full && !opts.current && !opts.rebuild
+	var conn *sql.DB
+	if verifyOnly {
+		conn, err = db.OpenReadOnly(ctx, cfg.DBPath)
+		if err != nil {
+			return err
+		}
+	} else {
+		conn, err = db.Open(ctx, cfg.DBPath)
+		if err != nil {
+			return err
+		}
 	}
 	defer conn.Close()
 
-	if err := db.Migrate(ctx, conn); err != nil {
-		return err
+	if !verifyOnly {
+		if err := db.Migrate(ctx, conn); err != nil {
+			return err
+		}
 	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{
@@ -171,10 +183,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 
 		var totalRows, immutableRows int
-		if err := conn.QueryRowContext(ctx, `
-			SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_immutable = 1 THEN 1 ELSE 0 END), 0)
-			FROM raw_sleeper_payloads
-		`).Scan(&totalRows, &immutableRows); err != nil {
+		if err := conn.QueryRowContext(ctx, countRawPayloadsSQL).Scan(&totalRows, &immutableRows); err != nil {
 			return fmt.Errorf("count raw_sleeper_payloads: %w", err)
 		}
 

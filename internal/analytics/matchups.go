@@ -17,38 +17,7 @@ func (r *Repository) GetWeekMatchups(ctx context.Context, opts WeekMatchupsOptio
 		return nil, err
 	}
 
-	mRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			m.matchup_id,
-			m.game_type,
-			m.bracket_type,
-			m.bracket_round,
-			m.placement_rank,
-			m.team1_roster_id,
-			COALESCE(m.team1_manager_id, ''),
-			COALESCE(ma1.canonical_name, ''),
-			COALESCE(st1.team_name, ''),
-			m.team1_points,
-			m.team2_roster_id,
-			COALESCE(m.team2_manager_id, ''),
-			COALESCE(ma2.canonical_name, ''),
-			COALESCE(st2.team_name, ''),
-			m.team2_points,
-			m.winner_roster_id,
-			COALESCE(mw.canonical_name, ''),
-			m.is_tie,
-			m.margin
-		FROM matchups m
-		LEFT JOIN managers ma1 ON ma1.manager_id = m.team1_manager_id
-		LEFT JOIN season_teams st1 ON st1.league_id = m.league_id AND st1.roster_id = m.team1_roster_id
-		LEFT JOIN managers ma2 ON ma2.manager_id = m.team2_manager_id
-		LEFT JOIN season_teams st2 ON st2.league_id = m.league_id AND st2.roster_id = m.team2_roster_id
-		LEFT JOIN season_teams stw ON stw.league_id = m.league_id AND stw.roster_id = m.winner_roster_id
-		LEFT JOIN managers mw ON mw.manager_id = stw.manager_id
-		WHERE m.league_id = ?
-		  AND m.week = ?
-		ORDER BY m.matchup_id ASC
-	`, ref.LeagueID, opts.Week)
+	mRows, err := r.db.QueryContext(ctx, selectWeekMatchupsSQL, ref.LeagueID, opts.Week)
 	if err != nil {
 		return nil, fmt.Errorf("query week matchups: %w", err)
 	}
@@ -94,23 +63,7 @@ func (r *Repository) GetWeekMatchups(ctx context.Context, opts WeekMatchupsOptio
 	}
 
 	// Include any teams on bye this week.
-	bRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			tw.roster_id,
-			COALESCE(tw.manager_id, ''),
-			COALESCE(m.canonical_name, ''),
-			COALESCE(st.team_name, ''),
-			tw.effective_points,
-			tw.bench_points,
-			tw.optimal_points
-		FROM team_weeks tw
-		LEFT JOIN managers m ON m.manager_id = tw.manager_id
-		LEFT JOIN season_teams st ON st.league_id = tw.league_id AND st.roster_id = tw.roster_id
-		WHERE tw.league_id = ?
-		  AND tw.week = ?
-		  AND tw.matchup_id IS NULL
-		ORDER BY tw.roster_id ASC
-	`, ref.LeagueID, opts.Week)
+	bRows, err := r.db.QueryContext(ctx, selectWeekByesSQL, ref.LeagueID, opts.Week)
 	if err != nil {
 		return nil, fmt.Errorf("query week byes: %w", err)
 	}
@@ -149,11 +102,7 @@ func (r *Repository) GetMatchupDetail(ctx context.Context, opts MatchupDetailOpt
 		switch {
 		case opts.RosterID > 0:
 			var mid sql.NullInt64
-			err := r.db.QueryRowContext(ctx, `
-				SELECT matchup_id
-				FROM team_weeks
-				WHERE league_id = ? AND week = ? AND roster_id = ?
-			`, ref.LeagueID, opts.Week, opts.RosterID).Scan(&mid)
+			err := r.db.QueryRowContext(ctx, selectMatchupIDByRosterSQL, ref.LeagueID, opts.Week, opts.RosterID).Scan(&mid)
 			if err == sql.ErrNoRows || !mid.Valid {
 				return nil, fmt.Errorf("%w: no matchup for roster %d in season %d week %d", ErrNotFound, opts.RosterID, ref.Season, opts.Week)
 			}
@@ -167,11 +116,7 @@ func (r *Repository) GetMatchupDetail(ctx context.Context, opts MatchupDetailOpt
 				return nil, err
 			}
 			var mid sql.NullInt64
-			err = r.db.QueryRowContext(ctx, `
-				SELECT matchup_id
-				FROM team_weeks
-				WHERE league_id = ? AND week = ? AND manager_id = ?
-			`, ref.LeagueID, opts.Week, mgr.ManagerID).Scan(&mid)
+			err = r.db.QueryRowContext(ctx, selectMatchupIDByManagerSQL, ref.LeagueID, opts.Week, mgr.ManagerID).Scan(&mid)
 			if err == sql.ErrNoRows || !mid.Valid {
 				return nil, fmt.Errorf("%w: no matchup for manager %q in season %d week %d", ErrNotFound, mgr.CanonicalName, ref.Season, opts.Week)
 			}
@@ -191,11 +136,7 @@ func (r *Repository) GetMatchupDetail(ctx context.Context, opts MatchupDetailOpt
 		margin    sql.NullFloat64
 		isTieInt  int
 	)
-	err = r.db.QueryRowContext(ctx, `
-		SELECT game_type, team1_roster_id, team2_roster_id, margin, is_tie
-		FROM matchups
-		WHERE league_id = ? AND week = ? AND matchup_id = ?
-	`, ref.LeagueID, opts.Week, matchupID).Scan(&gameType, &t1Roster, &t2Roster, &margin, &isTieInt)
+	err = r.db.QueryRowContext(ctx, selectMatchupHeaderSQL, ref.LeagueID, opts.Week, matchupID).Scan(&gameType, &t1Roster, &t2Roster, &margin, &isTieInt)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("%w: matchup %d not found in season %d week %d", ErrNotFound, matchupID, ref.Season, opts.Week)
 	}
@@ -237,23 +178,7 @@ func (r *Repository) loadMatchupTeamDetail(ctx context.Context, leagueID string,
 		td         MatchupTeamDetail
 		customPts  sql.NullFloat64
 	)
-	err := r.db.QueryRowContext(ctx, `
-		SELECT
-			tw.roster_id,
-			COALESCE(tw.manager_id, ''),
-			COALESCE(m.canonical_name, ''),
-			COALESCE(st.team_name, ''),
-			tw.result,
-			tw.points,
-			tw.custom_points,
-			tw.effective_points,
-			tw.bench_points,
-			tw.optimal_points
-		FROM team_weeks tw
-		LEFT JOIN managers m ON m.manager_id = tw.manager_id
-		LEFT JOIN season_teams st ON st.league_id = tw.league_id AND st.roster_id = tw.roster_id
-		WHERE tw.league_id = ? AND tw.week = ? AND tw.roster_id = ?
-	`, leagueID, week, rosterID).Scan(
+	err := r.db.QueryRowContext(ctx, selectMatchupTeamWeekSQL, leagueID, week, rosterID).Scan(
 		&td.RosterID, &td.ManagerID, &td.ManagerName, &td.TeamName,
 		&td.Result, &td.Points, &customPts, &td.EffectivePoints,
 		&td.BenchPoints, &td.OptimalPoints,
@@ -273,25 +198,7 @@ func (r *Repository) loadMatchupTeamDetail(ctx context.Context, leagueID string,
 	td.Starters = make([]LineupPlayer, 0)
 	td.Bench = make([]LineupPlayer, 0)
 
-	pRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			twp.player_id,
-			COALESCE(p.full_name, twp.player_id),
-			COALESCE(p.position, ''),
-			COALESCE(p.nfl_team, ''),
-			twp.points,
-			twp.is_starter,
-			twp.starter_slot_index,
-			COALESCE(twp.starter_slot_type, '')
-		FROM team_week_players twp
-		LEFT JOIN players p ON p.player_id = twp.player_id
-		WHERE twp.league_id = ? AND twp.week = ? AND twp.roster_id = ?
-		ORDER BY
-			twp.is_starter DESC,
-			CASE WHEN twp.is_starter = 1 THEN COALESCE(twp.starter_slot_index, 999) ELSE 0 END ASC,
-			twp.points DESC,
-			p.full_name ASC
-	`, leagueID, week, rosterID)
+	pRows, err := r.db.QueryContext(ctx, selectMatchupLineupPlayersSQL, leagueID, week, rosterID)
 	if err != nil {
 		return nil, fmt.Errorf("load lineup players (%s, w=%d, r=%d): %w", leagueID, week, rosterID, err)
 	}

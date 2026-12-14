@@ -25,13 +25,7 @@ func (r *Repository) GetDraftRecap(ctx context.Context, opts DraftRecapOptions) 
 	}
 
 	var res DraftRecapResult
-	err = r.db.QueryRowContext(ctx, `
-		SELECT draft_id, status, draft_type, rounds, teams
-		FROM drafts
-		WHERE league_id = ?
-		ORDER BY CASE WHEN status = 'complete' THEN 0 ELSE 1 END ASC, draft_id ASC
-		LIMIT 1
-	`, ref.LeagueID).Scan(&res.DraftID, &res.Status, &res.DraftType, &res.Rounds, &res.Teams)
+	err = r.db.QueryRowContext(ctx, selectPrimaryDraftSQL, ref.LeagueID).Scan(&res.DraftID, &res.Status, &res.DraftType, &res.Rounds, &res.Teams)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("%w: no draft found for season %d (league %s)", ErrNotFound, ref.Season, ref.LeagueID)
 	}
@@ -47,19 +41,7 @@ func (r *Repository) GetDraftRecap(ctx context.Context, opts DraftRecapOptions) 
 	res.Picks = make([]DraftPickView, 0)
 
 	// Load draft slots.
-	slotRows, err := r.db.QueryContext(ctx, `
-		SELECT
-			ds.draft_slot,
-			ds.roster_id,
-			COALESCE(ds.manager_id, ''),
-			COALESCE(m.canonical_name, ''),
-			COALESCE(st.team_name, '')
-		FROM draft_slots ds
-		LEFT JOIN managers m ON m.manager_id = ds.manager_id
-		LEFT JOIN season_teams st ON st.league_id = ? AND st.roster_id = ds.roster_id
-		WHERE ds.draft_id = ?
-		ORDER BY ds.draft_slot ASC
-	`, ref.LeagueID, res.DraftID)
+	slotRows, err := r.db.QueryContext(ctx, selectDraftSlotsSQL, ref.LeagueID, res.DraftID)
 	if err != nil {
 		return nil, fmt.Errorf("query draft slots: %w", err)
 	}
@@ -85,53 +67,7 @@ func (r *Repository) GetDraftRecap(ctx context.Context, opts DraftRecapOptions) 
 		keepersOnlyInt = 1
 	}
 
-	pickRows, err := r.db.QueryContext(ctx, `
-		WITH roster_player_pts AS (
-			SELECT
-				twp.league_id,
-				twp.roster_id,
-				twp.player_id,
-				ROUND(COALESCE(SUM(twp.points), 0), 2) AS total_points,
-				ROUND(COALESCE(SUM(CASE WHEN twp.is_starter = 1 THEN twp.points ELSE 0 END), 0), 2) AS starter_points
-			FROM team_week_players twp
-			JOIN team_weeks tw
-				ON tw.league_id = twp.league_id
-			   AND tw.week = twp.week
-			   AND tw.roster_id = twp.roster_id
-			WHERE twp.league_id = ?
-			  AND tw.result != 'PENDING'
-			GROUP BY twp.league_id, twp.roster_id, twp.player_id
-		)
-		SELECT
-			dp.pick_no,
-			dp.round,
-			dp.pick_in_round,
-			dp.draft_slot,
-			dp.roster_id,
-			COALESCE(dp.manager_id, ''),
-			COALESCE(m.canonical_name, ''),
-			COALESCE(st.team_name, ''),
-			dp.player_id,
-			COALESCE(p.full_name, dp.player_name_snapshot, dp.player_id),
-			COALESCE(dp.position_snapshot, p.position, ''),
-			COALESCE(dp.nfl_team_snapshot, p.nfl_team, ''),
-			dp.is_keeper,
-			COALESCE(rpp.total_points, 0),
-			COALESCE(rpp.starter_points, 0)
-		FROM draft_picks dp
-		LEFT JOIN managers m ON m.manager_id = dp.manager_id
-		LEFT JOIN season_teams st ON st.league_id = dp.league_id AND st.roster_id = dp.roster_id
-		LEFT JOIN players p ON p.player_id = dp.player_id
-		LEFT JOIN roster_player_pts rpp
-			ON rpp.league_id = dp.league_id
-		   AND rpp.roster_id = dp.roster_id
-		   AND rpp.player_id = dp.player_id
-		WHERE dp.draft_id = ?
-		  AND (? = 0 OR dp.round = ?)
-		  AND (? = '' OR dp.manager_id = ?)
-		  AND (? = 0 OR dp.is_keeper = 1)
-		ORDER BY dp.pick_no ASC
-	`, ref.LeagueID, res.DraftID, opts.Round, opts.Round, filterMgrID, filterMgrID, keepersOnlyInt)
+	pickRows, err := r.db.QueryContext(ctx, selectDraftPicksSQL, ref.LeagueID, res.DraftID, opts.Round, opts.Round, filterMgrID, filterMgrID, keepersOnlyInt)
 	if err != nil {
 		return nil, fmt.Errorf("query draft picks: %w", err)
 	}
@@ -183,35 +119,7 @@ func (r *Repository) GetKeeperHistory(ctx context.Context, opts KeeperHistoryOpt
 
 	suppFlag := supplementalFilterInt(opts.IncludeSupplemental)
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT
-			league_id,
-			season,
-			is_supplemental,
-			league_name,
-			draft_id,
-			roster_id,
-			COALESCE(manager_id, ''),
-			COALESCE(manager_name, ''),
-			COALESCE(team_name, ''),
-			round,
-			pick_no,
-			pick_in_round,
-			player_id,
-			COALESCE(player_name, player_id),
-			COALESCE(position, ''),
-			COALESCE(nfl_team, ''),
-			total_points,
-			starter_points,
-			weeks_rostered,
-			weeks_started
-		FROM v_keeper_history
-		WHERE (? = 1 OR is_supplemental = 0)
-		  AND (? = 0 OR season = ?)
-		  AND (? = '' OR manager_id = ?)
-		  AND (? = '' OR player_id = ?)
-		ORDER BY season ASC, round ASC, pick_no ASC
-	`, suppFlag, opts.Season, opts.Season, filterMgrID, filterMgrID, filterPlayerID, filterPlayerID)
+	rows, err := r.db.QueryContext(ctx, selectKeeperHistorySQL, suppFlag, opts.Season, opts.Season, filterMgrID, filterMgrID, filterPlayerID, filterPlayerID)
 	if err != nil {
 		return nil, fmt.Errorf("query keeper history: %w", err)
 	}

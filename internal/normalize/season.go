@@ -245,6 +245,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				isComm = 1
 			}
 		}
+		teamName = n.cfg.ResolveTeamName(leagueID, r.RosterID, teamName)
 
 		fpts := CombineSplitPoints(r.Settings.Fpts, r.Settings.FptsDecimal)
 		fptsAgainst := CombineSplitPoints(r.Settings.FptsAgainst, r.Settings.FptsAgainstDecimal)
@@ -252,15 +253,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 
 		st := standings[r.RosterID]
 
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO season_teams (
-				league_id, roster_id, owner_user_id, manager_id, division_id,
-				team_name, is_commissioner, wins, losses, ties,
-				fpts, fpts_against, ppts, waiver_budget_used,
-				regular_season_rank, final_standing, made_playoffs, is_champion,
-				record_string, streak
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`,
+		if _, err := tx.ExecContext(ctx, insertSeasonTeamSQL,
 			leagueID,
 			r.RosterID,
 			nullIfEmpty(ownerID),
@@ -300,10 +293,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 			if err := n.ensureUserInTx(ctx, tx, coID, userByID[coID]); err != nil {
 				return stats, err
 			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO season_team_co_owners (league_id, roster_id, sleeper_user_id, manager_id)
-				VALUES (?, ?, ?, ?)
-			`, leagueID, r.RosterID, coID, coMgr); err != nil {
+			if _, err := tx.ExecContext(ctx, insertSeasonTeamCoOwnerSQL, leagueID, r.RosterID, coID, coMgr); err != nil {
 				return stats, fmt.Errorf("insert co_owner (%s, %d, %s): %w", leagueID, r.RosterID, coID, err)
 			}
 		}
@@ -318,15 +308,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 	bracketLookup := make(map[bracketKey]BracketMatchRecord, len(brackets))
 
 	for _, bm := range brackets {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO bracket_matches (
-				league_id, bracket_type, match_num, round, week,
-				t1_roster_id, t2_roster_id, winner_roster_id, loser_roster_id,
-				placement_rank, t1_from_match, t1_from_outcome,
-				t2_from_match, t2_from_outcome,
-				t1_original_roster_id, t2_original_roster_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`,
+		if _, err := tx.ExecContext(ctx, insertBracketMatchSQL,
 			leagueID,
 			bm.BracketType,
 			bm.MatchNum,
@@ -494,15 +476,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				}
 			}
 
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO matchups (
-					league_id, week, matchup_id, game_type,
-					bracket_type, bracket_round, bracket_match_num, placement_rank,
-					team1_roster_id, team1_manager_id, team1_points,
-					team2_roster_id, team2_manager_id, team2_points,
-					winner_roster_id, loser_roster_id, is_tie, margin
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`,
+			if _, err := tx.ExecContext(ctx, insertMatchupSQL,
 				leagueID, week, mid, gameType,
 				bracketTypeArg, bracketRoundArg, bracketMatchNumArg, placementRankArg,
 				m1.RosterID, nullIfEmpty(mgr1), eff1,
@@ -658,14 +632,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				}
 			}
 
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO team_weeks (
-					league_id, week, roster_id, manager_id, matchup_id,
-					game_type, opponent_roster_id, opponent_manager_id,
-					points, custom_points, effective_points, opponent_points,
-					result, bench_points, optimal_points
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`,
+			if _, err := tx.ExecContext(ctx, insertTeamWeekSQL,
 				leagueID, week, m.RosterID, nullIfEmpty(mgrID), matchupIDArg,
 				gameType, oppRosterArg, oppManagerArg,
 				roundTo(m.Points, 2), m.CustomPoints, effPts, oppPointsArg,
@@ -689,12 +656,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				if err := ensurePlayerInTx(ctx, tx, players, pr.playerID, "", "", ""); err != nil {
 					return stats, err
 				}
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO team_week_players (
-						league_id, week, roster_id, player_id, points,
-						is_starter, starter_slot_index, starter_slot_type
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-				`,
+				if _, err := tx.ExecContext(ctx, insertTeamWeekPlayerSQL,
 					leagueID, week, m.RosterID, pr.playerID, pr.points,
 					pr.isStarter, pr.starterSlotIndex, pr.starterSlotType,
 				); err != nil {
@@ -726,13 +688,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 			draftStatus = "unknown"
 		}
 
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO drafts (
-				draft_id, league_id, season, status, draft_type,
-				rounds, teams, reversal_round, pick_timer,
-				start_time, last_picked, settings_json, metadata_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`,
+		if _, err := tx.ExecContext(ctx, insertDraftSQL,
 			d.DraftID, leagueID, draftSeason, draftStatus, draftType,
 			ds.Rounds, teamsCount, ds.ReversalRound, ds.PickTimer,
 			d.StartTime, d.LastPicked, rawJSONOrNil(d.Settings), rawJSONOrNil(d.Metadata),
@@ -789,10 +745,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				continue
 			}
 
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO draft_slots (draft_id, draft_slot, roster_id, sleeper_user_id, manager_id)
-				VALUES (?, ?, ?, ?, ?)
-			`, d.DraftID, s, nullIfZeroInt(rid), nullIfEmpty(uid), nullIfEmpty(mgrID)); err != nil {
+			if _, err := tx.ExecContext(ctx, insertDraftSlotSQL, d.DraftID, s, nullIfZeroInt(rid), nullIfEmpty(uid), nullIfEmpty(mgrID)); err != nil {
 				return stats, fmt.Errorf("insert draft_slot (%s, %d): %w", d.DraftID, s, err)
 			}
 		}
@@ -827,13 +780,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 			pickInRound := ComputePickInRound(p.PickNo, p.Round, p.DraftSlot, teamsCount, draftType, ds.ReversalRound)
 			isKeeper := CoerceKeeperFlag(p.IsKeeper)
 
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO draft_picks (
-					draft_id, pick_no, league_id, round, draft_slot, pick_in_round,
-					roster_id, picked_by_user_id, manager_id, player_id, is_keeper,
-					player_name_snapshot, position_snapshot, nfl_team_snapshot, years_exp_snapshot
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`,
+			if _, err := tx.ExecContext(ctx, insertDraftPickSQL,
 				d.DraftID, p.PickNo, leagueID, p.Round, p.DraftSlot, pickInRound,
 				p.RosterID, nullIfEmpty(pickedBy), nullIfEmpty(mgrID), pid, isKeeper,
 				nullIfEmpty(snapName), nullIfEmpty(p.Metadata.Position), nullIfEmpty(p.Metadata.Team), p.Metadata.YearsExp.Ptr(),
@@ -888,13 +835,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				notes = t.Metadata.Notes
 			}
 
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO transactions (
-					transaction_id, league_id, week, leg, type, status,
-					creator_user_id, creator_manager_id, waiver_bid, waiver_seq,
-					created_at, status_updated_at, notes
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`,
+			if _, err := tx.ExecContext(ctx, insertTransactionSQL,
 				txID, leagueID, week, t.Leg, strings.TrimSpace(t.Type), strings.TrimSpace(t.Status),
 				nullIfEmpty(creatorID), nullIfEmpty(creatorMgr), waiverBid, waiverSeq,
 				t.Created, t.StatusUpdated, nullIfEmpty(notes),
@@ -923,10 +864,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 				if consentedSet[rid] {
 					consented = 1
 				}
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO transaction_rosters (transaction_id, roster_id, consented)
-					VALUES (?, ?, ?)
-				`, txID, rid, consented); err != nil {
+				if _, err := tx.ExecContext(ctx, insertTransactionRosterSQL, txID, rid, consented); err != nil {
 					return stats, fmt.Errorf("insert transaction_roster (%s, %d): %w", txID, rid, err)
 				}
 			}
@@ -946,13 +884,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 						counterparty = sender
 					}
 				}
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO transaction_assets (
-						transaction_id, asset_type, direction, roster_id,
-						counterparty_roster_id, player_id,
-						pick_season, pick_round, pick_original_roster_id, faab_amount
-					) VALUES (?, 'player', 'add', ?, ?, ?, NULL, NULL, NULL, NULL)
-				`, txID, rid, counterparty, pid); err != nil {
+				if _, err := tx.ExecContext(ctx, insertTransactionAssetPlayerAddSQL, txID, rid, counterparty, pid); err != nil {
 					return stats, fmt.Errorf("insert tx asset add (%s, %s): %w", txID, pid, err)
 				}
 				stats.transactionAssets++
@@ -970,13 +902,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 						counterparty = receiver
 					}
 				}
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO transaction_assets (
-						transaction_id, asset_type, direction, roster_id,
-						counterparty_roster_id, player_id,
-						pick_season, pick_round, pick_original_roster_id, faab_amount
-					) VALUES (?, 'player', 'drop', ?, ?, ?, NULL, NULL, NULL, NULL)
-				`, txID, rid, counterparty, pid); err != nil {
+				if _, err := tx.ExecContext(ctx, insertTransactionAssetPlayerDropSQL, txID, rid, counterparty, pid); err != nil {
 					return stats, fmt.Errorf("insert tx asset drop (%s, %s): %w", txID, pid, err)
 				}
 				stats.transactionAssets++
@@ -1001,26 +927,14 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 			for _, dp := range txPicks {
 				pickSeason := parseSeasonInt(dp.Season, lm.seasonInt)
 				// Receiver side ('add').
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO transaction_assets (
-						transaction_id, asset_type, direction, roster_id,
-						counterparty_roster_id, player_id,
-						pick_season, pick_round, pick_original_roster_id, faab_amount
-					) VALUES (?, 'draft_pick', 'add', ?, ?, NULL, ?, ?, ?, NULL)
-				`, txID, dp.OwnerID, nullIfZeroInt(dp.PreviousOwnerID), pickSeason, dp.Round, dp.RosterID); err != nil {
+				if _, err := tx.ExecContext(ctx, insertTransactionAssetPickAddSQL, txID, dp.OwnerID, nullIfZeroInt(dp.PreviousOwnerID), pickSeason, dp.Round, dp.RosterID); err != nil {
 					return stats, fmt.Errorf("insert tx asset pick add (%s): %w", txID, err)
 				}
 				stats.transactionAssets++
 
 				// Sender side ('drop').
 				if dp.PreviousOwnerID > 0 {
-					if _, err := tx.ExecContext(ctx, `
-						INSERT INTO transaction_assets (
-							transaction_id, asset_type, direction, roster_id,
-							counterparty_roster_id, player_id,
-							pick_season, pick_round, pick_original_roster_id, faab_amount
-						) VALUES (?, 'draft_pick', 'drop', ?, ?, NULL, ?, ?, ?, NULL)
-					`, txID, dp.PreviousOwnerID, nullIfZeroInt(dp.OwnerID), pickSeason, dp.Round, dp.RosterID); err != nil {
+					if _, err := tx.ExecContext(ctx, insertTransactionAssetPickDropSQL, txID, dp.PreviousOwnerID, nullIfZeroInt(dp.OwnerID), pickSeason, dp.Round, dp.RosterID); err != nil {
 						return stats, fmt.Errorf("insert tx asset pick drop (%s): %w", txID, err)
 					}
 					stats.transactionAssets++
@@ -1039,25 +953,13 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 			})
 			for _, wb := range txFAAB {
 				// Receiver side ('add').
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO transaction_assets (
-						transaction_id, asset_type, direction, roster_id,
-						counterparty_roster_id, player_id,
-						pick_season, pick_round, pick_original_roster_id, faab_amount
-					) VALUES (?, 'faab', 'add', ?, ?, NULL, NULL, NULL, NULL, ?)
-				`, txID, wb.Receiver, nullIfZeroInt(wb.Sender), wb.Amount); err != nil {
+				if _, err := tx.ExecContext(ctx, insertTransactionAssetFAABAddSQL, txID, wb.Receiver, nullIfZeroInt(wb.Sender), wb.Amount); err != nil {
 					return stats, fmt.Errorf("insert tx asset faab add (%s): %w", txID, err)
 				}
 				stats.transactionAssets++
 
 				// Sender side ('drop').
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO transaction_assets (
-						transaction_id, asset_type, direction, roster_id,
-						counterparty_roster_id, player_id,
-						pick_season, pick_round, pick_original_roster_id, faab_amount
-					) VALUES (?, 'faab', 'drop', ?, ?, NULL, NULL, NULL, NULL, ?)
-				`, txID, wb.Sender, nullIfZeroInt(wb.Receiver), wb.Amount); err != nil {
+				if _, err := tx.ExecContext(ctx, insertTransactionAssetFAABDropSQL, txID, wb.Sender, nullIfZeroInt(wb.Receiver), wb.Amount); err != nil {
 					return stats, fmt.Errorf("insert tx asset faab drop (%s): %w", txID, err)
 				}
 				stats.transactionAssets++
@@ -1080,18 +982,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 			if tp.PreviousOwnerID > 0 && validRosters[tp.PreviousOwnerID] {
 				prevOwner = tp.PreviousOwnerID
 			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO traded_picks (
-					league_id, season, round, original_roster_id,
-					owner_roster_id, previous_owner_roster_id,
-					owner_manager_id, original_manager_id
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(league_id, season, round, original_roster_id) DO UPDATE SET
-					owner_roster_id          = excluded.owner_roster_id,
-					previous_owner_roster_id = excluded.previous_owner_roster_id,
-					owner_manager_id         = excluded.owner_manager_id,
-					original_manager_id      = excluded.original_manager_id
-			`,
+			if _, err := tx.ExecContext(ctx, upsertTradedPickSQL,
 				leagueID, pickSeason, tp.Round, tp.RosterID,
 				tp.OwnerID, prevOwner,
 				nullIfEmpty(rosterManager[tp.OwnerID]),
@@ -1111,26 +1002,7 @@ func (n *Normalizer) normalizeSeason(ctx context.Context, lm leagueMeta, players
 }
 
 func clearLeagueInTx(ctx context.Context, tx *sql.Tx, leagueID string) error {
-	deletes := []string{
-		`DELETE FROM transaction_assets WHERE transaction_id IN (SELECT transaction_id FROM transactions WHERE league_id = ?)`,
-		`DELETE FROM transaction_rosters WHERE transaction_id IN (SELECT transaction_id FROM transactions WHERE league_id = ?)`,
-		`DELETE FROM transactions WHERE league_id = ?`,
-		`DELETE FROM traded_picks WHERE league_id = ?`,
-		`DELETE FROM draft_picks WHERE league_id = ?`,
-		`DELETE FROM draft_slots WHERE draft_id IN (SELECT draft_id FROM drafts WHERE league_id = ?)`,
-		`DELETE FROM drafts WHERE league_id = ?`,
-		`DELETE FROM team_week_players WHERE league_id = ?`,
-		`DELETE FROM team_weeks WHERE league_id = ?`,
-		`DELETE FROM matchups WHERE league_id = ?`,
-		`DELETE FROM bracket_matches WHERE league_id = ?`,
-		`DELETE FROM season_team_co_owners WHERE league_id = ?`,
-		`DELETE FROM season_teams WHERE league_id = ?`,
-		`DELETE FROM league_scoring_rules WHERE league_id = ?`,
-		`DELETE FROM league_roster_slots WHERE league_id = ?`,
-		`DELETE FROM league_divisions WHERE league_id = ?`,
-		`DELETE FROM leagues WHERE league_id = ?`,
-	}
-	for _, stmt := range deletes {
+	for _, stmt := range clearLeagueDeleteStmts {
 		if _, err := tx.ExecContext(ctx, stmt, leagueID); err != nil {
 			return fmt.Errorf("clear league %s (%s): %w", leagueID, stmt, err)
 		}
@@ -1153,15 +1025,7 @@ func insertLeagueAndRulesInTx(ctx context.Context, tx *sql.Tx, lm leagueMeta) er
 		startWeek = 1
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO leagues (
-			league_id, season, name, status, league_type,
-			previous_league_id, is_supplemental, total_rosters, divisions_count,
-			start_week, playoff_week_start, final_leg, playoff_teams, playoff_type,
-			max_keepers, waiver_type, waiver_budget, trade_deadline,
-			settings_json, metadata_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
+	if _, err := tx.ExecContext(ctx, insertLeagueSQL,
 		leagueID,
 		lm.seasonInt,
 		strings.TrimSpace(lm.raw.Name),
@@ -1216,10 +1080,7 @@ func insertLeagueAndRulesInTx(ctx context.Context, tx *sql.Tx, lm leagueMeta) er
 			}
 			sort.Slice(divs, func(i, j int) bool { return divs[i].id < divs[j].id })
 			for _, d := range divs {
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO league_divisions (league_id, division_id, name)
-					VALUES (?, ?, ?)
-				`, leagueID, d.id, d.name); err != nil {
+				if _, err := tx.ExecContext(ctx, insertLeagueDivisionSQL, leagueID, d.id, d.name); err != nil {
 					return fmt.Errorf("insert league_division (%s, %d): %w", leagueID, d.id, err)
 				}
 			}
@@ -1233,10 +1094,7 @@ func insertLeagueAndRulesInTx(ctx context.Context, tx *sql.Tx, lm leagueMeta) er
 		if strings.EqualFold(slotType, "BN") {
 			isStarter = 0
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO league_roster_slots (league_id, slot_index, slot_type, is_starter)
-			VALUES (?, ?, ?, ?)
-		`, leagueID, i, slotType, isStarter); err != nil {
+		if _, err := tx.ExecContext(ctx, insertLeagueRosterSlotSQL, leagueID, i, slotType, isStarter); err != nil {
 			return fmt.Errorf("insert league_roster_slot (%s, %d): %w", leagueID, i, err)
 		}
 	}
@@ -1250,10 +1108,7 @@ func insertLeagueAndRulesInTx(ctx context.Context, tx *sql.Tx, lm leagueMeta) er
 	for _, k := range statKeys {
 		rawVal := lm.raw.ScoringSettings[k]
 		normVal := RoundScoringPoints(rawVal)
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO league_scoring_rules (league_id, stat_key, points_norm, points_raw)
-			VALUES (?, ?, ?, ?)
-		`, leagueID, k, normVal, rawVal); err != nil {
+		if _, err := tx.ExecContext(ctx, insertLeagueScoringRuleSQL, leagueID, k, normVal, rawVal); err != nil {
 			return fmt.Errorf("insert league_scoring_rule (%s, %s): %w", leagueID, k, err)
 		}
 	}

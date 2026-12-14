@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"ffmcp/internal/db"
 )
@@ -182,12 +183,18 @@ func tokenizeSQL(s string) ([]sqlToken, error) {
 			continue
 		}
 
-		// Unquoted word / keyword
-		if ch == '_' || unicode.IsLetter(rune(ch)) {
+		// Unquoted word / keyword (UTF-8 aware)
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == '_' || unicode.IsLetter(r) {
 			start := i
-			i++
-			for i < n && (s[i] == '_' || unicode.IsLetter(rune(s[i])) || unicode.IsDigit(rune(s[i]))) {
-				i++
+			i += size
+			for i < n {
+				nr, nsize := utf8.DecodeRuneInString(s[i:])
+				if nr == '_' || unicode.IsLetter(nr) || unicode.IsDigit(nr) {
+					i += nsize
+				} else {
+					break
+				}
 			}
 			word := s[start:i]
 			tokens = append(tokens, sqlToken{
@@ -198,8 +205,8 @@ func tokenizeSQL(s string) ([]sqlToken, error) {
 			continue
 		}
 
-		tokens = append(tokens, sqlToken{kind: tokOther, raw: string(ch)})
-		i++
+		tokens = append(tokens, sqlToken{kind: tokOther, raw: s[i : i+size]})
+		i += size
 	}
 
 	return tokens, nil
@@ -224,6 +231,9 @@ func (r *Repository) QueryReadOnlySQL(ctx context.Context, query string, opts Re
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = DefaultReadOnlyTimeout
+	}
+	if timeout > MaxReadOnlyTimeout {
+		timeout = MaxReadOnlyTimeout
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, timeout)

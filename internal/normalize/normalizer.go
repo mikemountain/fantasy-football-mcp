@@ -194,12 +194,7 @@ func (n *Normalizer) NormalizeLeague(ctx context.Context, leagueID string) (*Res
 }
 
 func (n *Normalizer) discoverLeagues(ctx context.Context) ([]leagueMeta, error) {
-	rows, err := n.db.QueryContext(ctx, `
-		SELECT endpoint, payload_json
-		FROM raw_sleeper_payloads
-		WHERE endpoint LIKE '/league/%'
-		ORDER BY endpoint ASC
-	`)
+	rows, err := n.db.QueryContext(ctx, selectLeagueRawPayloadsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query league payloads: %w", err)
 	}
@@ -416,12 +411,7 @@ func (n *Normalizer) normalizeIdentity(ctx context.Context, leagues []leagueMeta
 		if strings.TrimSpace(cname) == "" {
 			cname = mid
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO managers (manager_id, canonical_name, notes)
-			VALUES (?, ?, NULL)
-			ON CONFLICT(manager_id) DO UPDATE SET
-				canonical_name = excluded.canonical_name
-		`, mid, cname); err != nil {
+		if _, err := tx.ExecContext(ctx, upsertManagerSQL, mid, cname); err != nil {
 			return 0, 0, fmt.Errorf("upsert manager %s: %w", mid, err)
 		}
 	}
@@ -438,15 +428,7 @@ func (n *Normalizer) normalizeIdentity(ctx context.Context, leagues []leagueMeta
 		if strings.TrimSpace(dname) == "" {
 			dname = a.sleeperUserID
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO manager_sleeper_aliases (sleeper_user_id, manager_id, display_name, username, avatar)
-			VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(sleeper_user_id) DO UPDATE SET
-				manager_id   = excluded.manager_id,
-				display_name = excluded.display_name,
-				username     = excluded.username,
-				avatar       = excluded.avatar
-		`, a.sleeperUserID, a.managerID, dname, nullIfEmpty(a.username), nullIfEmpty(a.avatar)); err != nil {
+		if _, err := tx.ExecContext(ctx, upsertManagerAliasSQL, a.sleeperUserID, a.managerID, dname, nullIfEmpty(a.username), nullIfEmpty(a.avatar)); err != nil {
 			return 0, 0, fmt.Errorf("upsert alias %s: %w", uid, err)
 		}
 	}
@@ -469,19 +451,11 @@ func (n *Normalizer) ensureUserInTx(ctx context.Context, tx *sql.Tx, userID stri
 		displayName = uid
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO managers (manager_id, canonical_name, notes)
-		VALUES (?, ?, NULL)
-		ON CONFLICT(manager_id) DO NOTHING
-	`, mgrID, displayName); err != nil {
+	if _, err := tx.ExecContext(ctx, ensureManagerSQL, mgrID, displayName); err != nil {
 		return fmt.Errorf("ensure manager %s: %w", mgrID, err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO manager_sleeper_aliases (sleeper_user_id, manager_id, display_name, username, avatar)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(sleeper_user_id) DO NOTHING
-	`, uid, mgrID, displayName, nullIfEmpty(u.Username), nullIfEmpty(u.Avatar)); err != nil {
+	if _, err := tx.ExecContext(ctx, ensureManagerAliasSQL, uid, mgrID, displayName, nullIfEmpty(u.Username), nullIfEmpty(u.Avatar)); err != nil {
 		return fmt.Errorf("ensure alias %s: %w", uid, err)
 	}
 
@@ -489,28 +463,14 @@ func (n *Normalizer) ensureUserInTx(ctx context.Context, tx *sql.Tx, userID stri
 }
 
 func (n *Normalizer) pruneOrphanManagers(ctx context.Context) error {
-	_, err := n.db.ExecContext(ctx, `
-		DELETE FROM managers
-		WHERE manager_id NOT IN (SELECT DISTINCT manager_id FROM manager_sleeper_aliases)
-		  AND manager_id NOT IN (SELECT DISTINCT manager_id FROM season_teams WHERE manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT manager_id FROM season_team_co_owners)
-		  AND manager_id NOT IN (SELECT DISTINCT team1_manager_id FROM matchups WHERE team1_manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT team2_manager_id FROM matchups WHERE team2_manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT manager_id FROM team_weeks WHERE manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT opponent_manager_id FROM team_weeks WHERE opponent_manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT manager_id FROM draft_slots WHERE manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT manager_id FROM draft_picks WHERE manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT creator_manager_id FROM transactions WHERE creator_manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT owner_manager_id FROM traded_picks WHERE owner_manager_id IS NOT NULL)
-		  AND manager_id NOT IN (SELECT DISTINCT original_manager_id FROM traded_picks WHERE original_manager_id IS NOT NULL)
-	`)
+	_, err := n.db.ExecContext(ctx, pruneOrphanManagersSQL)
 	return err
 }
 
 func (n *Normalizer) loadRawPayload(ctx context.Context, endpoint string) ([]byte, bool, error) {
 	var payload string
 	err := n.db.QueryRowContext(ctx,
-		`SELECT payload_json FROM raw_sleeper_payloads WHERE endpoint = ?`,
+		selectRawPayloadByEndpointSQL,
 		endpoint,
 	).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -529,7 +489,7 @@ type numberedPayload struct {
 
 func (n *Normalizer) loadNumberedEndpoints(ctx context.Context, prefix string) ([]numberedPayload, error) {
 	rows, err := n.db.QueryContext(ctx,
-		`SELECT endpoint, payload_json FROM raw_sleeper_payloads WHERE endpoint LIKE ? ORDER BY endpoint ASC`,
+		selectRawPayloadsByPrefixSQL,
 		prefix+"%",
 	)
 	if err != nil {

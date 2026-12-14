@@ -61,31 +61,7 @@ func (n *Normalizer) normalizePlayers(ctx context.Context) (*playerIndex, int, e
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO players (
-			player_id, full_name, first_name, last_name, position,
-			fantasy_positions_json, nfl_team, status, active, is_defense,
-			injury_status, age, years_exp, jersey_number, college,
-			search_rank, search_full_name
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(player_id) DO UPDATE SET
-			full_name              = excluded.full_name,
-			first_name             = excluded.first_name,
-			last_name              = excluded.last_name,
-			position               = excluded.position,
-			fantasy_positions_json = excluded.fantasy_positions_json,
-			nfl_team               = excluded.nfl_team,
-			status                 = excluded.status,
-			active                 = excluded.active,
-			is_defense             = excluded.is_defense,
-			injury_status          = excluded.injury_status,
-			age                    = excluded.age,
-			years_exp              = excluded.years_exp,
-			jersey_number          = excluded.jersey_number,
-			college                = excluded.college,
-			search_rank            = excluded.search_rank,
-			search_full_name       = excluded.search_full_name
-	`)
+	stmt, err := tx.PrepareContext(ctx, upsertPlayerSQL)
 	if err != nil {
 		return nil, 0, fmt.Errorf("prepare players upsert: %w", err)
 	}
@@ -170,7 +146,7 @@ func (n *Normalizer) normalizePlayers(ctx context.Context) (*playerIndex, int, e
 }
 
 func (n *Normalizer) loadExistingPlayerIndex(ctx context.Context, idx *playerIndex) error {
-	rows, err := n.db.QueryContext(ctx, `SELECT player_id, position, fantasy_positions_json FROM players`)
+	rows, err := n.db.QueryContext(ctx, selectExistingPlayersSQL)
 	if err != nil {
 		return fmt.Errorf("query existing players: %w", err)
 	}
@@ -214,11 +190,7 @@ func ensurePlayerInTx(
 		isDef = 1
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO players (player_id, full_name, position, nfl_team, active, is_defense)
-		VALUES (?, ?, ?, ?, 0, ?)
-		ON CONFLICT(player_id) DO NOTHING
-	`, pid, name, nullIfEmpty(pos), nullIfEmpty(fallbackTeam), isDef); err != nil {
+	if _, err := tx.ExecContext(ctx, insertStubPlayerSQL, pid, name, nullIfEmpty(pos), nullIfEmpty(fallbackTeam), isDef); err != nil {
 		return fmt.Errorf("insert stub player %s: %w", pid, err)
 	}
 

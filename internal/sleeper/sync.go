@@ -493,7 +493,7 @@ func (s *Syncer) isPlayersCacheFresh(ctx context.Context) (bool, time.Duration, 
 
 	var lastSyncedStr, status string
 	err = s.db.QueryRowContext(ctx,
-		`SELECT last_synced_at, status FROM sync_state WHERE resource_key = ?`,
+		selectSyncStateByKeySQL,
 		ResourceKeyPlayersNFL,
 	).Scan(&lastSyncedStr, &status)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -578,7 +578,7 @@ func (s *Syncer) getCachedPayload(ctx context.Context, endpoint string) (*cached
 	var payloadStr, hash, fetchedAt string
 	var immutableInt int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT payload_json, sha256, is_immutable, fetched_at FROM raw_sleeper_payloads WHERE endpoint = ?`,
+		selectCachedRawPayloadSQL,
 		endpoint,
 	).Scan(&payloadStr, &hash, &immutableInt, &fetchedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -603,15 +603,7 @@ func (s *Syncer) upsertRawPayload(ctx context.Context, endpoint string, raw []by
 	}
 	fetchedAt := s.now().UTC().Format(time.RFC3339)
 
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO raw_sleeper_payloads (endpoint, payload_json, sha256, is_immutable, fetched_at)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(endpoint) DO UPDATE SET
-			payload_json = excluded.payload_json,
-			sha256       = excluded.sha256,
-			is_immutable = excluded.is_immutable,
-			fetched_at   = excluded.fetched_at
-	`, endpoint, string(raw), hash, immutableInt, fetchedAt)
+	_, err := s.db.ExecContext(ctx, upsertRawPayloadSQL, endpoint, string(raw), hash, immutableInt, fetchedAt)
 	if err != nil {
 		return "", fmt.Errorf("upsert raw_sleeper_payloads(%s): %w", endpoint, err)
 	}
@@ -625,14 +617,7 @@ func (s *Syncer) upsertSyncState(ctx context.Context, resourceKey, status, paylo
 		hashArg = payloadHash
 	}
 
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO sync_state (resource_key, last_synced_at, status, payload_hash)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(resource_key) DO UPDATE SET
-			last_synced_at = excluded.last_synced_at,
-			status         = excluded.status,
-			payload_hash   = excluded.payload_hash
-	`, resourceKey, lastSyncedAt, status, hashArg)
+	_, err := s.db.ExecContext(ctx, upsertSyncStateSQL, resourceKey, lastSyncedAt, status, hashArg)
 	if err != nil {
 		return fmt.Errorf("upsert sync_state(%s): %w", resourceKey, err)
 	}

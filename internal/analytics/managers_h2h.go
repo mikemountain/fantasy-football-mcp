@@ -21,64 +21,7 @@ func (r *Repository) GetManagerCareerStats(ctx context.Context, opts ManagerCare
 	}
 
 	suppFlag := supplementalFilterInt(opts.IncludeSupplemental)
-	scopeCond := gameScopeSQLCondition("tw.game_type", scope)
-
-	query := fmt.Sprintf(`
-		WITH scoped AS (
-			SELECT
-				tw.league_id,
-				tw.roster_id,
-				SUM(CASE WHEN tw.result = 'W' THEN 1 ELSE 0 END) AS s_wins,
-				SUM(CASE WHEN tw.result = 'L' THEN 1 ELSE 0 END) AS s_losses,
-				SUM(CASE WHEN tw.result = 'T' THEN 1 ELSE 0 END) AS s_ties,
-				ROUND(COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.effective_points END), 0), 2) AS s_pf,
-				ROUND(COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.opponent_points END), 0), 2) AS s_pa,
-				ROUND(COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.bench_points END), 0), 2) AS s_bench_total,
-				SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN 1 ELSE 0 END) AS s_games,
-				ROUND(COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.effective_points END), 0), 2) AS s_eff,
-				ROUND(COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.optimal_points END), 0), 2) AS s_opt
-			FROM team_weeks tw
-			WHERE %s
-			GROUP BY tw.league_id, tw.roster_id
-		)
-		SELECT
-			ms.league_id,
-			ms.season,
-			ms.is_supplemental,
-			ms.league_name,
-			ms.league_status,
-			ms.roster_id,
-			COALESCE(ms.team_name, ''),
-			COALESCE(sc.s_wins, 0),
-			COALESCE(sc.s_losses, 0),
-			COALESCE(sc.s_ties, 0),
-			ms.regular_wins,
-			ms.regular_losses,
-			ms.regular_ties,
-			ms.playoff_wins,
-			ms.playoff_losses,
-			ms.playoff_ties,
-			ms.all_play_wins,
-			ms.all_play_losses,
-			ms.all_play_ties,
-			COALESCE(sc.s_pf, 0),
-			COALESCE(sc.s_pa, 0),
-			COALESCE(sc.s_bench_total, 0),
-			COALESCE(sc.s_games, 0),
-			COALESCE(sc.s_eff, 0),
-			COALESCE(sc.s_opt, 0),
-			ms.regular_season_rank,
-			ms.final_standing,
-			ms.made_playoffs,
-			ms.is_champion
-		FROM v_manager_season_summary ms
-		LEFT JOIN scoped sc
-			ON sc.league_id = ms.league_id
-		   AND sc.roster_id = ms.roster_id
-		WHERE ms.manager_id = ?
-		  AND (? = 1 OR ms.is_supplemental = 0)
-		ORDER BY ms.season ASC, ms.is_supplemental ASC, ms.league_id ASC
-	`, scopeCond)
+	query := managerCareerStatsSQL(scope)
 
 	rows, err := r.db.QueryContext(ctx, query, mgr.ManagerID, suppFlag)
 	if err != nil {
@@ -218,58 +161,7 @@ func (r *Repository) GetAllTimeLeaderboard(ctx context.Context, opts Leaderboard
 	}
 
 	suppFlag := supplementalFilterInt(opts.IncludeSupplemental)
-	scopeCond := gameScopeSQLCondition("tw.game_type", scope)
-
-	query := fmt.Sprintf(`
-		WITH scoped AS (
-			SELECT
-				tw.league_id,
-				tw.roster_id,
-				SUM(CASE WHEN tw.result = 'W' THEN 1 ELSE 0 END) AS s_wins,
-				SUM(CASE WHEN tw.result = 'L' THEN 1 ELSE 0 END) AS s_losses,
-				SUM(CASE WHEN tw.result = 'T' THEN 1 ELSE 0 END) AS s_ties,
-				COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.effective_points END), 0) AS s_pf,
-				COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.opponent_points END), 0) AS s_pa,
-				COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.bench_points END), 0) AS s_bench,
-				SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN 1 ELSE 0 END) AS s_games,
-				COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.effective_points END), 0) AS s_eff,
-				COALESCE(SUM(CASE WHEN tw.result IN ('W', 'L', 'T') THEN tw.optimal_points END), 0) AS s_opt
-			FROM team_weeks tw
-			WHERE %s
-			GROUP BY tw.league_id, tw.roster_id
-		)
-		SELECT
-			ms.manager_id,
-			COALESCE(ms.canonical_name, ''),
-			COUNT(*) AS seasons_played,
-			COALESCE(SUM(ms.is_champion), 0) AS championships,
-			COALESCE(SUM(CASE WHEN ms.made_playoffs = 1 THEN 1 ELSE 0 END), 0) AS playoff_appearances,
-			COALESCE(SUM(COALESCE(sc.s_wins, 0)), 0) AS wins,
-			COALESCE(SUM(COALESCE(sc.s_losses, 0)), 0) AS losses,
-			COALESCE(SUM(COALESCE(sc.s_ties, 0)), 0) AS ties,
-			COALESCE(SUM(ms.regular_wins), 0) AS regular_wins,
-			COALESCE(SUM(ms.regular_losses), 0) AS regular_losses,
-			COALESCE(SUM(ms.regular_ties), 0) AS regular_ties,
-			COALESCE(SUM(ms.playoff_wins), 0) AS playoff_wins,
-			COALESCE(SUM(ms.playoff_losses), 0) AS playoff_losses,
-			COALESCE(SUM(ms.playoff_ties), 0) AS playoff_ties,
-			COALESCE(SUM(ms.all_play_wins), 0) AS all_play_wins,
-			COALESCE(SUM(ms.all_play_losses), 0) AS all_play_losses,
-			COALESCE(SUM(ms.all_play_ties), 0) AS all_play_ties,
-			ROUND(COALESCE(SUM(COALESCE(sc.s_pf, 0)), 0), 2) AS pf,
-			ROUND(COALESCE(SUM(COALESCE(sc.s_pa, 0)), 0), 2) AS pa,
-			COALESCE(SUM(COALESCE(sc.s_bench, 0)), 0) AS total_bench,
-			COALESCE(SUM(COALESCE(sc.s_games, 0)), 0) AS total_games,
-			COALESCE(SUM(COALESCE(sc.s_eff, 0)), 0) AS total_eff,
-			COALESCE(SUM(COALESCE(sc.s_opt, 0)), 0) AS total_opt
-		FROM v_manager_season_summary ms
-		LEFT JOIN scoped sc
-			ON sc.league_id = ms.league_id
-		   AND sc.roster_id = ms.roster_id
-		WHERE ms.manager_id IS NOT NULL
-		  AND (? = 1 OR ms.is_supplemental = 0)
-		GROUP BY ms.manager_id, ms.canonical_name
-	`, scopeCond)
+	query := allTimeLeaderboardSQL(scope)
 
 	rows, err := r.db.QueryContext(ctx, query, suppFlag)
 	if err != nil {
@@ -404,33 +296,7 @@ func (r *Repository) GetHeadToHead(ctx context.Context, opts HeadToHeadOptions) 
 	}
 
 	suppFlag := supplementalFilterInt(opts.IncludeSupplemental)
-	scopeCond := gameScopeSQLCondition("game_type", scope)
-
-	query := fmt.Sprintf(`
-		SELECT
-			league_id,
-			season,
-			is_supplemental,
-			week,
-			matchup_id,
-			game_type,
-			bracket_type,
-			bracket_round,
-			manager_a_points,
-			manager_b_points,
-			COALESCE(margin, 0),
-			is_tie,
-			winner_manager_id,
-			winner_name
-		FROM v_head_to_head_games
-		WHERE manager_a_id = ?
-		  AND manager_b_id = ?
-		  AND is_completed = 1
-		  AND (? = 1 OR is_supplemental = 0)
-		  AND (? = 0 OR season = ?)
-		  AND %s
-		ORDER BY season ASC, week ASC, matchup_id ASC
-	`, scopeCond)
+	query := headToHeadGamesSQL(scope)
 
 	rows, err := r.db.QueryContext(ctx, query, canonA, canonB, suppFlag, opts.Season, opts.Season)
 	if err != nil {

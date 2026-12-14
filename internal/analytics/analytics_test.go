@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ffmcp/internal/db"
 )
@@ -744,5 +746,91 @@ func TestQueryReadOnlySQLSecurityAndRowCap(t *testing.T) {
 				t.Errorf("expected ErrUnsafeSQL for %q, got %v", tc.sql, err)
 			}
 		})
+	}
+	// Unterminated block comment must be rejected.
+	if _, err := repo.QueryReadOnlySQL(ctx, "SELECT 1 /* unterminated", ReadOnlySQLOptions{}); !errors.Is(err, ErrUnsafeSQL) {
+		t.Errorf("expected ErrUnsafeSQL for unterminated comment, got %v", err)
+	}
+	// UTF-8 identifier alias must tokenize cleanly without error.
+	utf8Res, err := repo.QueryReadOnlySQL(ctx, `SELECT 1 AS café`, ReadOnlySQLOptions{
+		Timeout: 10 * time.Minute, // exceeds MaxReadOnlyTimeout and should be capped cleanly
+	})
+	if err != nil {
+		t.Fatalf("UTF-8 identifier query failed: %v", err)
+	}
+	if utf8Res.RowCount != 1 {
+		t.Fatalf("expected 1 row, got %d", utf8Res.RowCount)
+	}
+}
+func TestGetTransactionsLimitCapAndBatching(t *testing.T) {
+	ctx := context.Background()
+	repo, conn, _ := setupFixtureRepo(t)
+	// Seed 510 additional transactions (> txAssetBatchSize=250 and > MaxTransactionsLimit=500)
+	// to verify both multi-batch IN (...) loading and Limit capping.
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	for i := 0; i < 510; i++ {
+		id := fmt.Sprintf("tx_bulk_%03d", i)
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO transactions (transaction_id, league_id, week, leg, type, status, creator_user_id, creator_manager_id, created_at)
+			VALUES (?, 'lg_2024', 2, 2, 'free_agent', 'complete', 'u_ravi_new', 'mgr_ravi', ?)
+		`, id, 1700000000+i); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("insert tx %s: %v", id, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO transaction_assets (transaction_id, asset_type, direction, roster_id, player_id)
+			VALUES (?, 'player', 'add', 1, 'p_mahomes')
+		`, id); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("insert asset %s: %v", id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit bulk tx: %v", err)
+	}
+	got, err := repo.GetTransactions(ctx, TransactionsOptions{
+		Season: 2024,
+		Limit:  99999, // exceeds MaxTransactionsLimit and SQLite variable bounds
+	})
+	if err != nil {
+		t.Fatalf("GetTransactions(large limit): %v", err)
+	}
+	if len(got) != MaxTransactionsLimit {
+		t.Fatalf("expected limit to cap at %d transactions, got %d", MaxTransactionsLimit, len(got))
+	}
+	withAssets := 0
+	for _, item := range got {
+		if len(item.Assets) > 0 {
+			withAssets++
+		}
+	}
+	if withAssets != MaxTransactionsLimit {
+		t.Fatalf("expected all %d batched transactions to have their asset loaded, got %d", MaxTransactionsLimit, withAssets)
+	}
+}
+func TestResolveManagerAndPlayerErrorContracts(t *testing.T) {
+	ctx := context.Background()
+	repo, conn, _ := setupFixtureRepo(t)
+	if _, err := repo.ResolveManager(ctx, "   "); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("empty manager query: got %v, want ErrInvalidInput", err)
+	}
+	if _, err := repo.ResolveManager(ctx, "zzzz_nonexistent_mgr"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown manager query: got %v, want ErrNotFound", err)
+	}
+	if _, err := repo.ResolvePlayer(ctx, "   "); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("empty player query: got %v, want ErrInvalidInput", err)
+	}
+	if _, err := repo.ResolvePlayer(ctx, "zzzz_nonexistent_player"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown player query: got %v, want ErrNotFound", err)
+	}
+	// Insert two identically prefixed managers to trigger ErrAmbiguousManager.
+	if _, err := conn.ExecContext(ctx, `INSERT INTO managers (manager_id, canonical_name) VALUES ('m_sam1', 'SamA'), ('m_sam2', 'SamB')`); err != nil {
+		t.Fatalf("seed ambiguous managers: %v", err)
+	}
+	if _, err := repo.ResolveManager(ctx, "Sam"); !errors.Is(err, ErrAmbiguousManager) {
+		t.Errorf("ambiguous manager query: got %v, want ErrAmbiguousManager", err)
 	}
 }
