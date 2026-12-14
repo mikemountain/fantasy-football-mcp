@@ -98,7 +98,7 @@ Files: `internal/mcpserver/*`
 Accept: `make test` and `make lint` clean; a table test asserts every registered tool has a
 description containing "Example:".
 
-## [ ] 10. Evaluation and README (20 min)
+## [x] 10. Evaluation and README (20 min)
 Files: `README.md`, `eval/questions.md`
 - `eval/questions.md`: each question from the brief, the tool chain used, and the answer from a
   manual run against `data/league.db`.
