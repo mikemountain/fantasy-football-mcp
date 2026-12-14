@@ -64,7 +64,7 @@ const rivalryReportInstructions = "Write a rivalry report on %q (manager A) and 
 	"1. Call `resolve_manager` for each name. If a name matches several managers, stop and ask which one is meant, " +
 	"listing the candidates. If a name matches nobody, say so and stop. If both names resolve to the same `manager_id`, say so and stop.\n" +
 	"2. Call `get_head_to_head` with manager = A and opponent = B (regular season, the default), " +
-	"then again with scope = \"all\" to include playoff meetings.\n" +
+	"then again with scope = \"playoffs\" for their playoff meetings (winners bracket only).\n" +
 	"3. Call `query_game_splits` for A with opponent = B, then again with `max_margin` = 5 for their close games.\n" +
 	"4. Write the report in about 150 words: the record (a tie counts as half a win), the point differential, " +
 	"each manager's biggest win over the other, the close-game record and any playoff meetings.\n\n" +
