@@ -14,8 +14,9 @@ import (
 const resolveManagerDescription = `Resolves a name to one league manager's canonical manager_id.
 Matches manager ids, canonical names, Sleeper display names and usernames, ignoring case:
 exact matches win, otherwise names that start with the input. One match returns manager_id and name;
-several return candidates and no manager_id (it never guesses: ask the user which one).
-No match is an error that lists every manager. Use the manager_id with the other tools.
+several return candidates and no manager_id (it never guesses: ask the user which one). candidates holds
+at most 25 managers; truncated and total_candidates say when more matched.
+No match is an error that lists the managers (at most 25). Use the manager_id with the other tools.
 Example: "How has mikey2019 done against Dave?" starts with resolve_manager("mikey2019").`
 
 type resolveManagerInput struct {
@@ -28,9 +29,12 @@ type managerRef struct {
 }
 
 type resolveManagerOutput struct {
-	ManagerID  string       `json:"manager_id,omitempty" jsonschema:"set when exactly one manager matched"`
-	Name       string       `json:"name,omitempty" jsonschema:"canonical name of the matched manager"`
-	Candidates []managerRef `json:"candidates,omitempty" jsonschema:"set when the name matched several managers"`
+	ManagerID       string       `json:"manager_id,omitempty" jsonschema:"set when exactly one manager matched"`
+	Name            string       `json:"name,omitempty" jsonschema:"canonical name of the matched manager"`
+	Candidates      []managerRef `json:"candidates,omitempty" jsonschema:"set when the name matched several managers; at most 25, sorted by name"`
+	TotalCandidates int          `json:"total_candidates,omitempty" jsonschema:"how many managers matched, when there were several"`
+	Truncated       bool         `json:"truncated,omitempty" jsonschema:"true when candidates was cut to 25"`
+	Note            string       `json:"note,omitempty"`
 }
 
 func registerResolveManager(s *mcp.Server, repo *analytics.Repository) {
@@ -52,11 +56,17 @@ func registerResolveManager(s *mcp.Server, repo *analytics.Repository) {
 			switch len(matches) {
 			case 0:
 				return toolError(fmt.Sprintf("no manager matches %q. Managers: %s. Retry with one of these names.",
-					query, strings.Join(managerNames(managers), ", "))), resolveManagerOutput{}, nil
+					query, joinCapped(managerNames(managers)))), resolveManagerOutput{}, nil
 			case 1:
 				return nil, resolveManagerOutput{ManagerID: matches[0].ManagerID, Name: matches[0].Name}, nil
 			default:
-				return nil, resolveManagerOutput{Candidates: matches}, nil
+				shown, truncated := capList(matches, maxNameList)
+				out := resolveManagerOutput{Candidates: shown, TotalCandidates: len(matches), Truncated: truncated}
+				if truncated {
+					out.Note = fmt.Sprintf("candidates shows the first %d of %d matching managers; retry with more of the name to narrow it",
+						maxNameList, len(matches))
+				}
+				return nil, out, nil
 			}
 		})
 }

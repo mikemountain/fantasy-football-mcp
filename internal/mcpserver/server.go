@@ -2,6 +2,8 @@
 package mcpserver
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"ffmcp/internal/analytics"
@@ -25,6 +27,28 @@ type Deps struct {
 
 // queryTimeout bounds the database work of one tool call.
 const queryTimeout = 2 * time.Second
+
+// maxNameList caps lists of manager names: resolve_manager candidates and the
+// names suggested in error messages (AGENTS.md: lists default to 25).
+const maxNameList = 25
+
+// capList returns at most the first n items of s and whether any were dropped.
+func capList[T any](s []T, n int) ([]T, bool) {
+	if len(s) <= n {
+		return s, false
+	}
+	return s[:n], true
+}
+
+// joinCapped joins at most maxNameList names, then says how many were left out.
+func joinCapped(names []string) string {
+	shown, truncated := capList(names, maxNameList)
+	text := strings.Join(shown, ", ")
+	if truncated {
+		text += fmt.Sprintf(", and %d more", len(names)-len(shown))
+	}
+	return text
+}
 
 // New returns the ffmcp MCP server with its tools, resources and prompts registered.
 func New(deps Deps) *mcp.Server {

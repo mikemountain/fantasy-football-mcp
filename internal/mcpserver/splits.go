@@ -197,14 +197,14 @@ func resolveOneManager(managers []analytics.ManagerInfo, query, field string) (m
 		return matches[0], nil
 	case 0:
 		return managerRef{}, toolError(fmt.Sprintf("%s: no manager matches %q. Managers: %s. Retry with one of these names.",
-			field, query, strings.Join(managerNames(managers), ", ")))
+			field, query, joinCapped(managerNames(managers))))
 	default:
 		candidates := make([]string, 0, len(matches))
 		for _, m := range matches {
 			candidates = append(candidates, fmt.Sprintf("%s (%s)", m.Name, m.ManagerID))
 		}
 		return managerRef{}, toolError(fmt.Sprintf("%s: %q matches several managers: %s. Ask the user which one, then retry with that name.",
-			field, query, strings.Join(candidates, ", ")))
+			field, query, joinCapped(candidates)))
 	}
 }
 
