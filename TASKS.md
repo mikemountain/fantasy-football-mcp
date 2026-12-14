@@ -85,7 +85,7 @@ Files: `internal/rules/docx.go`, `internal/rules/docx_test.go`,
 Accept: tests build a tiny .docx in memory (no binary fixture) · headings preserved ·
 corrupt file → error, not panic.
 
-## [ ] 8. `rivalry_report` prompt (10 min)
+## [x] 8. `rivalry_report` prompt (10 min)
 Files: `internal/mcpserver/prompts.go`, `internal/mcpserver/prompts_test.go`
 - Args: `manager_a`, `manager_b`. Instructs the model to call `resolve_manager`,
   `get_head_to_head` and `query_game_splits`, then write a short report.

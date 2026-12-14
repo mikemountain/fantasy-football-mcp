@@ -34,6 +34,7 @@ func New(deps Deps) *mcp.Server {
 	registerGetHeadToHead(s, deps.Repo)
 	registerGetLeaderboard(s, deps.Repo)
 	registerSeasonsResource(s, deps.Repo)
+	registerRivalryReportPrompt(s)
 	// The constitution is optional: without the file, its resource and prompt are absent.
 	if constitutionAvailable(deps.ConstitutionPath) {
 		registerConstitutionResource(s, deps.ConstitutionPath)
