@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"ffmcp/internal/mcpserver"
 	"ffmcp/internal/testutil"
@@ -175,6 +176,56 @@ func TestAmbiguousManagerErrorCapped(t *testing.T) {
 				t.Errorf("error text %q lists more than 25 candidates (has \"Extra 26\")", text)
 			}
 		})
+	}
+}
+
+// Every handler that queries the database bounds it with Deps.QueryTimeout.
+// A 1ns timeout has expired before the first query, so database/sql returns
+// context.DeadlineExceeded; the inputs are valid, so only the timeout can fail them.
+// A handler's Go error reaches the client as an IsError result (server fault).
+func TestHandlersHonourQueryTimeout(t *testing.T) {
+	cs := connectDB(t, testutil.OpenFixture(t), mcpserver.Deps{QueryTimeout: time.Nanosecond})
+
+	tools := []struct {
+		name string
+		args map[string]any
+	}{
+		{"resolve_manager", map[string]any{"name": "Mike"}},
+		{"query_game_splits", map[string]any{"manager": "Michael"}},
+		{"get_head_to_head", map[string]any{"manager": "Michael"}},
+		{"get_leaderboard", map[string]any{"metric": "ppg"}},
+	}
+	for _, tt := range tools {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tt.name, Arguments: tt.args})
+			if err != nil {
+				t.Fatalf("CallTool(%s): %v", tt.name, err)
+			}
+			if !res.IsError {
+				t.Fatalf("IsError = false, want true (query should time out)")
+			}
+			if text := resultText(res); !strings.Contains(text, "deadline exceeded") {
+				t.Errorf("error text %q does not mention \"deadline exceeded\"", text)
+			}
+		})
+	}
+
+	t.Run("league://seasons", func(t *testing.T) {
+		_, err := readResource(t, cs, "league://seasons")
+		if err == nil {
+			t.Fatal("ReadResource(league://seasons) err = nil, want a timeout error")
+		}
+		if !strings.Contains(err.Error(), "deadline exceeded") {
+			t.Errorf("error %q does not mention \"deadline exceeded\"", err)
+		}
+	})
+}
+
+// AGENTS.md hardening: the default query timeout is 2s. Every other test in
+// this package runs with Deps{}, so the default path is exercised too.
+func TestDefaultQueryTimeout(t *testing.T) {
+	if mcpserver.DefaultQueryTimeout != 2*time.Second {
+		t.Errorf("DefaultQueryTimeout = %v, want 2s", mcpserver.DefaultQueryTimeout)
 	}
 }
 

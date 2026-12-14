@@ -23,7 +23,13 @@ type Deps struct {
 	Repo *analytics.Repository
 	// ConstitutionPath is the league constitution .docx. The file may not exist.
 	ConstitutionPath string
+	// QueryTimeout bounds the database work of one tool call or resource read.
+	// Zero means DefaultQueryTimeout.
+	QueryTimeout time.Duration
 }
+
+// DefaultQueryTimeout is the query timeout when Deps.QueryTimeout is zero.
+const DefaultQueryTimeout = 2 * time.Second
 
 // queryTimeout bounds the database work of one tool call.
 const queryTimeout = 2 * time.Second
