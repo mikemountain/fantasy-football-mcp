@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"ffmcp/internal/analytics"
 	"ffmcp/internal/stats"
@@ -76,7 +77,7 @@ type queryGameSplitsOutput struct {
 	Note         string       `json:"note,omitempty"`
 }
 
-func registerQueryGameSplits(s *mcp.Server, repo *analytics.Repository) {
+func registerQueryGameSplits(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "query_game_splits", Description: queryGameSplitsDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in queryGameSplitsInput) (*mcp.CallToolResult, queryGameSplitsOutput, error) {
 			filter, errRes := splitFilterFromInput(in)
@@ -84,7 +85,7 @@ func registerQueryGameSplits(s *mcp.Server, repo *analytics.Repository) {
 				return errRes, queryGameSplitsOutput{}, nil
 			}
 
-			ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			managers, err := repo.ListManagers(ctx)
 			if err != nil {

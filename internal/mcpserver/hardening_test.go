@@ -180,11 +180,14 @@ func TestAmbiguousManagerErrorCapped(t *testing.T) {
 }
 
 // Every handler that queries the database bounds it with Deps.QueryTimeout.
-// A 1ns timeout has expired before the first query, so database/sql returns
-// context.DeadlineExceeded; the inputs are valid, so only the timeout can fail them.
-// A handler's Go error reaches the client as an IsError result (server fault).
+// A negative timeout makes context.WithTimeout return an already-cancelled
+// context (synchronously, so the test is deterministic; a 1ns timeout races a
+// timer goroutine against fast queries), and database/sql returns
+// context.DeadlineExceeded before the first query. The inputs are valid, so only
+// the timeout can fail them. A handler's Go error reaches the client as an
+// IsError result (server fault).
 func TestHandlersHonourQueryTimeout(t *testing.T) {
-	cs := connectDB(t, testutil.OpenFixture(t), mcpserver.Deps{QueryTimeout: time.Nanosecond})
+	cs := connectDB(t, testutil.OpenFixture(t), mcpserver.Deps{QueryTimeout: -time.Second})
 
 	tools := []struct {
 		name string

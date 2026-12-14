@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"ffmcp/internal/analytics"
 	"ffmcp/internal/stats"
@@ -95,7 +96,7 @@ type getHeadToHeadOutput struct {
 	Note           string           `json:"note,omitempty"`
 }
 
-func registerGetHeadToHead(s *mcp.Server, repo *analytics.Repository) {
+func registerGetHeadToHead(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_head_to_head", Description: getHeadToHeadDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getHeadToHeadInput) (*mcp.CallToolResult, getHeadToHeadOutput, error) {
 			if strings.TrimSpace(in.Manager) == "" {
@@ -110,7 +111,7 @@ func registerGetHeadToHead(s *mcp.Server, repo *analytics.Repository) {
 				return toolError(fmt.Sprintf("scope %q is not valid: use regular (default), playoffs or all", in.Scope)), getHeadToHeadOutput{}, nil
 			}
 
-			ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			managers, err := repo.ListManagers(ctx)
 			if err != nil {

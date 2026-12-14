@@ -24,15 +24,12 @@ type Deps struct {
 	// ConstitutionPath is the league constitution .docx. The file may not exist.
 	ConstitutionPath string
 	// QueryTimeout bounds the database work of one tool call or resource read.
-	// Zero means DefaultQueryTimeout.
+	// Zero means DefaultQueryTimeout; a negative value has already expired.
 	QueryTimeout time.Duration
 }
 
 // DefaultQueryTimeout is the query timeout when Deps.QueryTimeout is zero.
 const DefaultQueryTimeout = 2 * time.Second
-
-// queryTimeout bounds the database work of one tool call.
-const queryTimeout = 2 * time.Second
 
 // maxNameList caps lists of manager names: resolve_manager candidates and the
 // names suggested in error messages (AGENTS.md: lists default to 25).
@@ -59,11 +56,15 @@ func joinCapped(names []string) string {
 // New returns the ffmcp MCP server with its tools, resources and prompts registered.
 func New(deps Deps) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: Version}, nil)
-	registerResolveManager(s, deps.Repo)
-	registerQueryGameSplits(s, deps.Repo)
-	registerGetHeadToHead(s, deps.Repo)
-	registerGetLeaderboard(s, deps.Repo)
-	registerSeasonsResource(s, deps.Repo)
+	timeout := deps.QueryTimeout
+	if timeout == 0 {
+		timeout = DefaultQueryTimeout
+	}
+	registerResolveManager(s, deps.Repo, timeout)
+	registerQueryGameSplits(s, deps.Repo, timeout)
+	registerGetHeadToHead(s, deps.Repo, timeout)
+	registerGetLeaderboard(s, deps.Repo, timeout)
+	registerSeasonsResource(s, deps.Repo, timeout)
 	registerRivalryReportPrompt(s)
 	// The constitution is optional: without the file, its resource and prompt are absent.
 	if constitutionAvailable(deps.ConstitutionPath) {

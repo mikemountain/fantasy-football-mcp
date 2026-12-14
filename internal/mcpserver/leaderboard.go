@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"ffmcp/internal/analytics"
 	"ffmcp/internal/stats"
@@ -80,7 +81,7 @@ var valueMeanings = map[string]string{
 	"close_game_win_pct":   "(wins + 0.5 x ties) / games in games decided by less than close_margin points",
 }
 
-func registerGetLeaderboard(s *mcp.Server, repo *analytics.Repository) {
+func registerGetLeaderboard(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_leaderboard", Description: getLeaderboardDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getLeaderboardInput) (*mcp.CallToolResult, getLeaderboardOutput, error) {
 			opts, limit, errRes := leaderboardOptionsFromInput(in)
@@ -88,7 +89,7 @@ func registerGetLeaderboard(s *mcp.Server, repo *analytics.Repository) {
 				return errRes, getLeaderboardOutput{}, nil
 			}
 
-			ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			histories, err := loadManagerHistories(ctx, repo, opts.Metric == "close_game_win_pct")
 			if err != nil {

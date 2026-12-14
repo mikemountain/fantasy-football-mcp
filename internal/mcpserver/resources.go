@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 
 	"ffmcp/internal/analytics"
 	"ffmcp/internal/rules"
@@ -47,12 +48,12 @@ type seasonWeek struct {
 }
 
 // registerSeasonsResource adds the league://seasons resource.
-func registerSeasonsResource(s *mcp.Server, repo *analytics.Repository) {
+func registerSeasonsResource(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	s.AddResource(&mcp.Resource{
 		URI: seasonsURI, Name: "seasons", Title: "League seasons",
 		MIMEType: "application/json", Description: seasonsDescription,
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		doc, err := buildSeasonsDoc(ctx, repo)
 		if err != nil {

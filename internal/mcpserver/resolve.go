@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"ffmcp/internal/analytics"
 
@@ -37,7 +38,7 @@ type resolveManagerOutput struct {
 	Note            string       `json:"note,omitempty"`
 }
 
-func registerResolveManager(s *mcp.Server, repo *analytics.Repository) {
+func registerResolveManager(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "resolve_manager", Description: resolveManagerDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in resolveManagerInput) (*mcp.CallToolResult, resolveManagerOutput, error) {
 			query := strings.TrimSpace(in.Name)
@@ -45,7 +46,7 @@ func registerResolveManager(s *mcp.Server, repo *analytics.Repository) {
 				return toolError("name is required: give a manager's name, Sleeper display name or username"), resolveManagerOutput{}, nil
 			}
 
-			ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			managers, err := repo.ListManagers(ctx)
 			if err != nil {
