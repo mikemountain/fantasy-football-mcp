@@ -134,6 +134,29 @@ func TestExtractTextTabsAndBreaks(t *testing.T) {
 	}
 }
 
+// textBox is a run holding a VML text box whose content is paragraphs, as Word
+// writes a floating text box: its w:p elements sit inside the outer w:p.
+func textBox(paragraphs string) string {
+	return `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox>` +
+		`<w:txbxContent>` + paragraphs + `</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`
+}
+
+// A text box inside a paragraph neither erases the text and heading level before
+// it nor repeats its own text. The outer paragraph comes first, then the text box.
+func TestExtractTextTextBox(t *testing.T) {
+	path := writeDocx(t,
+		para("Heading2", run("Keepers"), textBox(para("", run("Max 2 per team."))), run(" and deadlines"))+
+			para("", run("Next paragraph.")),
+	)
+
+	want := "## Keepers and deadlines\n\n" +
+		"Max 2 per team.\n\n" +
+		"Next paragraph.\n"
+	if got := extract(t, path); got != want {
+		t.Errorf("ExtractText =\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestExtractTextEmptyBody(t *testing.T) {
 	path := writeFile(t, zipBytes(t, map[string]string{
 		"word/document.xml": `<w:document xmlns:w="` + wNS + `"><w:body/></w:document>`,
