@@ -33,5 +33,6 @@ func New(deps Deps) *mcp.Server {
 	registerQueryGameSplits(s, deps.Repo)
 	registerGetHeadToHead(s, deps.Repo)
 	registerGetLeaderboard(s, deps.Repo)
+	registerSeasonsResource(s, deps.Repo)
 	return s
 }
