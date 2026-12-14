@@ -198,6 +198,20 @@ func TestRivalryReportPrompt(t *testing.T) {
 	}
 }
 
+// Playoff meetings come from scope "playoffs" (winners bracket only). Scope "all"
+// adds losers-bracket and consolation games, which are not playoff meetings.
+func TestRivalryReportPromptPlayoffScope(t *testing.T) {
+	cs := connectFixture(t)
+	text := rivalryText(t, cs, "Michael", "Dave")
+
+	if !strings.Contains(text, `scope = "playoffs"`) {
+		t.Errorf("prompt %q does not ask for scope = \"playoffs\"", text)
+	}
+	if strings.Contains(text, `scope = "all"`) {
+		t.Errorf("prompt %q asks for scope = \"all\", which counts losers-bracket and consolation games as playoff meetings", text)
+	}
+}
+
 // A missing or blank manager is an error, not an empty prompt.
 func TestRivalryReportPromptInvalid(t *testing.T) {
 	cs := connectFixture(t)
