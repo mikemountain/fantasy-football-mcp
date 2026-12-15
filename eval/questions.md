@@ -272,6 +272,52 @@ WRs (⚠️ then). Ranking against every rostered player
 didn't fix it: late kickers would still hit 69% of the time. The rule now uses the league's starting
 slots. Superflex slots (2019–2023) are not counted, so QBs use the top-12 line in every season.
 
+### 16c. Who gets the most value from their picks at each position?
+Run on 2026-12-14 after `5d06f8b` (S5), same data and client. Keepers left out, every season.
+
+**Tool chain:** `get_draft_report(report: "position_value", position: "RB", limit: 20)`, then
+`get_draft_report(report: "position_value", limit: 100)` for every position.
+
+✅ The fixture equivalent (2025): at RB Dave is +22.5 a pick (Larry Late, drafted 4th of 4 RBs,
+finished 1st), Michael −15 and Chris −30. At WR Daniel is +15, Chris −5 and Michael −25.
+In the real league, a pick's delta is its points minus what the player finishing at its draft rank
+(among that season's drafted players at the position) scored.
+- **RB (371 picks):** bruncola is best at **+11.42 a pick** over 32 picks, then mikemountain +10.40
+  (37) and mnquick +10.26 (28). CMPunk019 is worst at **−28.90** over 31 picks.
+- **WR (394):** BigTuna1 +10.27 (33 picks) is best and Wdalewyn −13.64 (32) worst.
+- **QB (176):** CMPunk019 +44.83 (13) is best and joecarrigan −68.35 (4) worst.
+- **TE, K, DEF:** joecarrigan TE +95.87, aj4 K +18.46 and jasmin DEF +54.33 are best.
+- **Check:** at every position the managers' `total_delta` values sum to 0, as they must. For RB,
+  +1544.96 and −1544.96. The full report has 77 rows (13 managers, 12 at DEF), so the default limit
+  of 10 truncates it.
+
+⚠️ Rows are sorted by average, so a manager with few picks at a position can lead it on a small
+sample: joecarrigan's TE and QB rows rest on 3 and 4 picks, and jasmin's DEF row on 3. Read
+`picks` alongside `avg_delta`. 2026 points run only through week 13.
+
+### 16d. Who has the most draft regret?
+**Tool chain:** `get_draft_report(report: "misses", limit: 20)`
+
+✅ The fixture equivalent (2025): Michael has 25.00 regret a pick (Walt Slot → Wes Late 35, Ryan
+Runner → Larry Late 15), then Chris 18.33, Dave 11.67 and Daniel 1.67. Chris has the biggest single
+miss: Rex Rusher → Larry Late, 45.
+In the real league:
+- **Most regret per pick:** raviraaaj, **79.25** (85 misses in 98 picks). His biggest miss was
+  Ben Roethlisberger (2019 round 5, 11.74 points) with Lamar Jackson going 4 picks later (322.98).
+  NolanAQ 77.51 and Wdalewyn 77.19 follow.
+- **Least:** dirkpboom, **63.10** (46 of 57), with aj4 66.89 and bruncola 67.23 just above.
+- **Biggest single misses:** Roethlisberger → Lamar Jackson 311.24, Cam Newton → Lamar Jackson
+  308.30 (mnquick, also 2019 round 5), and Christian McCaffrey → Saquon Barkley 266.70 (CMPunk019,
+  2024, pick 2 vs pick 9).
+- **Check:** 1,167 picks in total, the same as the per-position runs added up.
+
+⚠️ Almost every pick is a miss under this rule: 957 of 1,167, or 82% (QB 77%, RB 86%, WR 87%, TE 68%,
+K 69%, DEF 81%). With about 50 players drafted at RB and at WR each season, someone drafted later
+nearly always scores more. `regret_per_pick` ranks managers; `misses` and `miss_rate` hardly
+separate them. Injuries dominate the biggest misses (Roethlisberger 2019, McCaffrey 2024, Aaron
+Rodgers 2023 at 0 points), so this measures outcomes, not decisions. K and DEF are included and
+carry less regret a pick (35.5 and 42.1, against 87.4 at RB). 2026 is partial.
+
 ---
 
 ## Error paths checked in the same run
@@ -292,6 +338,9 @@ slots. Superflex slots (2019–2023) are not counted, so QBs use the top-12 line
 | `get_draft_report(report: "nope")` (S4) | `IsError`: "report "nope" is not valid: use one of most_drafted, late_hits" |
 | `get_draft_report(report: "late_hits", position: "XX")` (S4) | `IsError` listing QB, RB, WR, TE, K, DEF |
 | `get_draft_report(report: "late_hits", after_round: 14, season_from: 2025)` (S4) | Not an error: 0 rows, note "no picks after round 14 match these filters (the drafts go to round 14); lower after_round" |
+| `get_draft_report(report: "nope")` (S5 rerun) | `IsError`: "report "nope" is not valid: use one of most_drafted, late_hits, position_value, misses" |
+| `get_draft_report(report: "position_value", season_from: 2026, season_to: 2025)` (S5) | `IsError`: "season_from (2026) is after season_to (2025): swap them or omit one" |
+| `get_draft_report(report: "misses", season_from: 2030)` (S5) | Not an error: 0 rows, note "no draft picks match these filters; check season_from/season_to and position" |
 
 ## Also seen
 - `query_game_splits(manager: "mikemountain", scope: "playoffs")`: **9-0** in winners-bracket games
