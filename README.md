@@ -81,7 +81,7 @@ can act on.
 | `get_head_to_head` | Who does best against a manager, or one pairing's record and every game | `manager` (required); `opponent`; `scope` (default regular). No opponent → one row per opponent, best for the opponent first | "Who does best against Michael?" |
 | `get_leaderboard` | Who is best or worst at something across the league | `metric` (required): `ppg`, `best_season_pf`, `win_pct`, `luck`, `points_left_on_table`, `bottom_half_finishes`, `close_game_win_pct`; `season_from`, `season_to`, `limit` (default 10, max 100), `close_margin` (default 5.0) | "Who scores the most points per game?" |
 | `get_keeper_history` | Who kept which player, what round it cost and how many points the keeper scored that season | `manager`, `player` (both optional; default lists every keeper). `player` is a player_id or full or partial name, matched only against kept players; ambiguous → error listing candidates. Main league only; at most 25 rows, `truncated` says when more existed | "How many times has Lamar Jackson been kept?" |
-| `get_waiver_activity` | Who bids, spends and loses the most on waivers, and who overpays | `season` (optional; default every season). One row per manager with a roster in those seasons: bids placed, waivers won and lost (any failed claim), FAAB spent, contested wins, total overbid. `claims`: each won waiver with its runner-up (highest losing bid not above the winning bid) and overbid; uncontested → no overbid. Unknown season → error listing seasons. Main league only; at most 25 rows per list, `managers_truncated` and `truncated` say when more existed | "Who overpaid the most on waivers in 2025?" |
+| `get_waiver_activity` | Who bids, spends and loses the most on waivers, and who overpays | `season` (optional; default every season). One row per manager with a roster in those seasons: bids placed, waivers won, waivers lost (outbid by another owner), `failed_other` (roster full, over budget, a locked drop), FAAB spent, contested wins, total overbid. `claims`: each won waiver with its runner-up (highest outbid bid not above the winning bid), overbid and bidders (the winner plus the bids it beat); uncontested → no overbid. Unknown season → error listing seasons. Main league only; at most 25 rows per list, `managers_truncated` and `truncated` say when more existed | "Who overpaid the most on waivers in 2025?" |
 | `get_constitution` | What the written league rules say (keepers, dues, deadlines, trades). The same text as `league://constitution`, for clients that can't read resources. Only present when the file exists | `section` (optional): part of a heading, ignoring case; returns that heading and everything under it. Omitted → the whole constitution. No match → error listing the headings | "How many times can a player be kept?" |
 
 ### Resources
@@ -147,7 +147,7 @@ real client through the SDK's in-memory transports and call tools by name.
 
 [`eval/questions.md`](eval/questions.md) has each question from the fixture's EXPECTED block, the
 tool chain used, and the answer from a manual client run against the real `data/league.db`. It also
-lists where the tools fall short today: no single call finds the league's biggest margin, and
-`get_waiver_activity` counts every failed claim as a waiver lost, including the 223 of 800 that
-failed for roster or budget reasons. Stretch tickets S1 and S2 answered the keeper and waiver
-questions. (`points_left_on_table` used to rank by career total; Bug 1 made it per game.)
+lists where the tools fall short today: no single call finds the league's biggest margin. Stretch
+tickets S1 and S2 answered the keeper and waiver questions. (`points_left_on_table` used to rank by
+career total; Bug 1 made it per game. `get_waiver_activity` used to count every failed claim as a
+waiver lost; Bug 3 split out the 223 of 800 that failed for roster or budget reasons.)

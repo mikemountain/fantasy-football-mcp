@@ -194,37 +194,45 @@ With no filters, the league has **69 keeper picks** (2021 on; none in 2019). The
 first 25 with `truncated: true` and the note "keepers shows the first 25 of 69 keeper picks".
 
 ### 15b. Who spends, loses and overpays the most on waivers?
-Run on 2026-12-14 after `73ba6cf` (S2), same data, with a throwaway Node stdio client.
+Run on 2026-12-14 after `408791e` (S2 plus Bug 3), same data, with a throwaway Node stdio client.
+The first run, after `73ba6cf` (S2 only), counted every failed claim as lost; see "Bug 3" below.
 
 **Tool chain:** `get_waiver_activity()`, `get_waiver_activity(season: 2025)`, `get_waiver_activity(season: 2026)`
 
-⚠️ The fixture equivalent is Dave overbidding by 8 on Wade Waiver (his 30 over Chris's 22), while
+✅ The fixture equivalent is Dave overbidding by 8 on Wade Waiver (his 30 over Chris's 22), while
 Chris's uncontested Fred Faab claim has no overbid. In the real league (2019, 2021–2026) there are
-**1,664 waiver bids: 864 won and 800 failed**, across 13 managers. The claims list shows the first
-25 of the 864 won waivers, with `truncated: true` and the note "claims shows the first 25 of 864
-won waivers".
+**1,664 waiver bids: 864 won, 577 lost to another owner and 223 failed for another reason**
+(`failed_other`), across 13 managers. 297 of the 864 won waivers had a runner-up. The claims list
+shows the first 25, with `truncated: true` and the note "claims shows the first 25 of 864 won waivers".
 
-- **Most bids:** raviraaaj, 291 (115 won, 176 lost). **Most FAAB spent:** NolanAQ, $6,033.
+- **Most bids:** raviraaaj, 291 (115 won, 123 lost, 53 failed for another reason).
+  **Most FAAB spent:** NolanAQ, $6,033.
+- **Most waivers lost:** raviraaaj 123, then bruncola 89 and aj4 79. **Most `failed_other`:**
+  CMPunk019, 57 of his 227 bids.
 - **Highest total overbid:** BigTuna1, $2,382 over 16 contested wins (about $149 each), just ahead
-  of raviraaaj ($2,326 over 43) and NolanAQ ($2,234 over 36). The lowest is joecarrigan, $321 over 7.
-- **mikemountain:** 73 bids, 39 won, 34 lost, $4,711 spent, $1,491 overbid over 18 contested wins.
+  of raviraaaj ($2,332 over 40) and NolanAQ ($2,234 over 36). The lowest is joecarrigan, $321 over 7.
+- **mikemountain:** 73 bids, 39 won, 24 lost, 10 `failed_other`, $4,711 spent, $1,491 overbid over
+  18 contested wins.
 - **2025:** aj4, raviraaaj, NolanAQ and CMPunk019 each spent the full $1,000 budget.
 - **2026 week 1:** CMPunk019 won Jalen Coker at $375 over NolanAQ's $353 (overbid 22, 4 bidders).
   aj4's $91 claim on Emmett Johnson was uncontested, so it has no `overbid` key.
 - **Cross-check:** read-only SQL confirms that FAAB spent equals `season_teams.waiver_budget_used`
   for every manager-season.
 
-**Why ⚠️:** Sleeper records why a claim failed, and the tool doesn't use that reason yet.
-- Of the 800 failed bids, 577 lost to another owner. 213 failed because the roster would be too
-  full, 9 were over budget, and 1 tried to drop a player whose game had started. So `waivers_lost`
-  overstates waivers lost to someone else by 223.
-- 52 failed bids were above the winning bid, and all of them were roster or budget failures. The
-  "never above the winning bid" rule correctly leaves them out of the runner-up.
-- But in 17 of the 310 claims that have a runner-up, the runner-up is a roster failure below the
-  winning bid. Counting only bids that lost to another owner, 13 of those claims would be
-  uncontested and 2 would have a different overbid.
+**Bug 3 (fixed in `408791e`).** Sleeper records why a claim failed, and the first S2 run ignored it
+(⚠️ then).
+- Of the 800 failed bids, read-only SQL counts 577 that lost to another owner. 213 failed because
+  the roster would be too full, 9 were over budget, and 1 tried to drop a player whose game had
+  started. The first run reported all 800 as `waivers_lost`; the re-run reports 577 lost and 223
+  `failed_other`, matching the SQL.
+- In 17 of the 310 claims that had a runner-up, the runner-up was a roster failure. Counting only
+  bids that lost to another owner, 13 became uncontested (raviraaaj 3, aj4 1, CMPunk019 8,
+  bruncola 1) and 2 changed overbid. Contested wins went from 310 to 297, as predicted.
+- 52 failed bids were above the winning bid, and all were roster or budget failures. They were
+  never runners-up, before or after the fix.
 - One auction has two winners: player 4037 in 2025 week 13, claimed at $1 and again at $125. Both
-  claims are listed, and each counts the other as a bidder.
+  claims are listed. `bidders` now counts only the bids each winner beat, so neither counts the
+  other.
 
 ---
 
