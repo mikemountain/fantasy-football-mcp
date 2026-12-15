@@ -141,9 +141,9 @@ type ManagerLateHits struct {
 
 // LateHits ranks all picks (RankDraftPicks), then counts each manager's picks
 // in rounds after AfterRound and how many finished in the top HitRank at their
-// position. A pick with no points is never a hit, whatever its rank. Managers
-// with no late picks are left out. Sorted by hits, then hit
-// rate, then name.
+// position (by default the weekly-starter line, Teams × max(StarterSlots, 1)).
+// A pick with no points is never a hit, whatever its rank. Managers with no
+// late picks are left out. Sorted by hits, then hit rate, then name.
 func LateHits(picks []DraftPick, opts LateHitOptions) []ManagerLateHits {
 	var out []ManagerLateHits
 	index := map[string]int{} // manager id -> position in out
@@ -161,7 +161,9 @@ func LateHits(picks []DraftPick, opts LateHitOptions) []ManagerLateHits {
 		m.LatePicks++
 		hitRank := opts.HitRank
 		if hitRank <= 0 {
-			hitRank = r.Teams
+			// The weekly-starter line: a position with no slot of its own (only
+			// FLEX) still has one starter per team.
+			hitRank = r.Teams * max(r.StarterSlots, 1)
 		}
 		if r.Points > 0 && r.FinishRank <= hitRank {
 			m.Hits++

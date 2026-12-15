@@ -310,6 +310,13 @@ const (
 			COALESCE(p.full_name, dp.player_name_snapshot, dp.player_id),
 			COALESCE(dp.position_snapshot, p.position, ''),
 			dp.is_keeper,
+			(
+				SELECT COUNT(*)
+				FROM league_roster_slots s
+				WHERE s.league_id = dp.league_id
+				  AND s.is_starter = 1
+				  AND s.slot_type = COALESCE(dp.position_snapshot, p.position)
+			) AS starter_slots,
 			COALESCE(pp.points, 0),
 			COALESCE(pp.weeks, 0)
 		FROM draft_picks dp

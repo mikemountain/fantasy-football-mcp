@@ -41,7 +41,7 @@ func (r *Repository) ListDraftPickValues(ctx context.Context) ([]DraftPickValue,
 		if err := rows.Scan(
 			&v.LeagueID, &v.Season, &v.Teams, &v.Round, &v.PickNo,
 			&v.ManagerID, &v.ManagerName, &v.PlayerID, &v.PlayerName, &v.Position,
-			&isKeeper, &v.Points, &v.WeeksRostered,
+			&isKeeper, &v.StarterSlots, &v.Points, &v.WeeksRostered,
 		); err != nil {
 			return nil, fmt.Errorf("scan draft pick value: %w", err)
 		}

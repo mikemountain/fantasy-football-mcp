@@ -22,9 +22,12 @@ Reports:
 - most_drafted: one row per player with distinct managers who drafted him, times drafted, seasons and who
   drafted him; most managers first, then most times, then name.
 - late_hits: one row per manager with picks in rounds after after_round (default 8), how many finished in
-  the top hit_rank at their position among that season's drafted players (default hit_rank = teams in that
-  draft, an RB1/WR1/QB1-level season), the hit rate and the hits; most hits first, then hit rate, then name.
-  A player who scored no points is never a hit.
+  the top hit_rank at their position among that season's drafted players, the hit rate and the hits; most
+  hits first, then hit rate, then name. By default hit_rank is the weekly-starter line: teams x the
+  league's starting slots at that position that season (FLEX not counted; at least 1 per team), so top 24
+  RB/WR and top 12 QB/TE in a 12-team league with 2 RB and 2 WR slots. A player who scored no points is
+  never a hit. K and DEF are left out by default (few are drafted, so nearly all would be hits); name one
+  in position to include it.
 season_from/season_to are inclusive (default every season). position (QB, RB, WR, TE, K, DEF) limits the
 picks counted. Keepers are left out unless include_keepers is true (default false). limit defaults to 10
 (max 100); truncated and total say when rows were cut. Main league only: the 2020 supplemental league is
@@ -38,7 +41,7 @@ type getDraftReportInput struct {
 	Position       string `json:"position,omitempty" jsonschema:"only picks at this position: QB, RB, WR, TE, K or DEF"`
 	IncludeKeepers bool   `json:"include_keepers,omitempty" jsonschema:"count keeper picks too; default false"`
 	AfterRound     *int   `json:"after_round,omitempty" jsonschema:"late_hits: late picks are in rounds after this one; default 8"`
-	HitRank        *int   `json:"hit_rank,omitempty" jsonschema:"late_hits: a hit finishes in the top hit_rank at its position; default the number of teams"`
+	HitRank        *int   `json:"hit_rank,omitempty" jsonschema:"late_hits: a hit finishes in the top hit_rank at its position; default teams x starting slots at the position"`
 	Limit          *int   `json:"limit,omitempty" jsonschema:"rows to return, 1 to 100; default 10"`
 }
 
@@ -48,7 +51,7 @@ type draftReportFilters struct {
 	Position       string `json:"position,omitempty"`
 	IncludeKeepers bool   `json:"include_keepers"`
 	AfterRound     *int   `json:"after_round,omitempty" jsonschema:"late_hits only"`
-	HitRank        *int   `json:"hit_rank,omitempty" jsonschema:"late_hits only; absent when it is the number of teams in each draft"`
+	HitRank        *int   `json:"hit_rank,omitempty" jsonschema:"late_hits only; absent when it is the weekly-starter line"`
 	Limit          int    `json:"limit"`
 	// ExcludedPositions lists positions left out by default (late_hits: K and DEF).
 	ExcludedPositions []string `json:"excluded_positions,omitempty" jsonschema:"positions left out by default; name one in position to include it"`
@@ -105,6 +108,11 @@ var draftReports = []string{"most_drafted", "late_hits"}
 
 // draftPositions are the positions a pick can be filtered to.
 var draftPositions = []string{"QB", "RB", "WR", "TE", "K", "DEF"}
+
+// lateHitsExcludedPositions are left out of late_hits unless position names one:
+// about 11 kickers and 5 defenses are drafted a season, so nearly every late one
+// finishes inside the starter line.
+var lateHitsExcludedPositions = []string{"K", "DEF"}
 
 func registerGetDraftReport(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_draft_report", Description: getDraftReportDescription},
@@ -222,6 +230,9 @@ func draftFiltersFromInput(in getDraftReportInput) (string, draftReportFilters, 
 		}
 		f.AfterRound = &afterRound
 		f.HitRank = in.HitRank
+		if f.Position == "" {
+			f.ExcludedPositions = lateHitsExcludedPositions
+		}
 	}
 	return report, f, nil
 }
@@ -235,14 +246,15 @@ func selectDraftPicks(values []analytics.DraftPickValue, f draftReportFilters) [
 		case v.IsKeeper && !f.IncludeKeepers,
 			f.SeasonFrom != nil && v.Season < *f.SeasonFrom,
 			f.SeasonTo != nil && v.Season > *f.SeasonTo,
-			f.Position != "" && !strings.EqualFold(v.Position, f.Position):
+			f.Position != "" && !strings.EqualFold(v.Position, f.Position),
+			slices.Contains(f.ExcludedPositions, strings.ToUpper(v.Position)):
 			continue
 		}
 		picks = append(picks, stats.DraftPick{
 			Season: v.Season, Teams: v.Teams, Round: v.Round, PickNo: v.PickNo,
 			ManagerID: v.ManagerID, Manager: v.ManagerName,
 			PlayerID: v.PlayerID, Player: v.PlayerName, Position: v.Position,
-			IsKeeper: v.IsKeeper, Points: v.Points,
+			IsKeeper: v.IsKeeper, StarterSlots: v.StarterSlots, Points: v.Points,
 		})
 	}
 	return picks
