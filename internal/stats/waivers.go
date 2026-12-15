@@ -30,9 +30,23 @@ const (
 	WaiverFailureOther
 )
 
-// ClassifyWaiverFailure reads Sleeper's note on a failed claim. Not implemented yet ([red]).
+// noteOutbid is the part of Sleeper's failure note that means another owner won the player.
+const noteOutbid = "claimed by another owner"
+
+// ClassifyWaiverFailure reads Sleeper's note on a failed claim. No note, or a note
+// saying another owner claimed the player, is a waiver lost; any other note
+// (roster full, over budget, a locked drop, or a message not recognised) is not.
 func ClassifyWaiverFailure(notes string) WaiverFailure {
-	return 0
+	n := strings.ToLower(strings.TrimSpace(notes))
+	if n == "" || strings.Contains(n, noteOutbid) {
+		return WaiverFailureLost
+	}
+	return WaiverFailureOther
+}
+
+// outbid reports whether b is a failed claim that lost to another owner.
+func outbid(b WaiverBid) bool {
+	return !b.Won && ClassifyWaiverFailure(b.Notes) == WaiverFailureLost
 }
 
 // ManagerRef names a manager who appears in the summary even with no bids.
@@ -86,10 +100,11 @@ type auctionKey struct {
 //
 // Every manager in managers gets a row, and so does any other bidder with a
 // manager_id. Managers are sorted by bids placed, then FAAB spent (both high
-// first), then name. Each won bid is a claim; its runner-up is the highest
-// losing bid in the same auction that is not above the winning bid (a failed
-// bid above it failed for another reason, such as budget), with ties named in
-// name order. Claims are sorted by season, week, winning bid (high first), then player.
+// first), then name. A failed bid is a waiver lost only when it lost to another
+// owner (or has no note); otherwise it is FailedOther. Each won bid is a claim;
+// its bidders are the winner plus the bids it beat (outbid, not above the winning
+// bid), and its runner-up is the highest of those, with ties named in name order.
+// Claims are sorted by season, week, winning bid (high first), then player.
 func WaiverActivity(managers []ManagerRef, bids []WaiverBid) WaiverSummary {
 	rows := make(map[string]*ManagerWaivers, len(managers))
 	order := make([]string, 0, len(managers))
@@ -115,11 +130,14 @@ func WaiverActivity(managers []ManagerRef, bids []WaiverBid) WaiverSummary {
 		}
 		r := row(b.ManagerID, b.Manager)
 		r.BidsPlaced++
-		if b.Won {
+		switch {
+		case b.Won:
 			r.WaiversWon++
 			r.FAABSpent += b.Bid
-		} else {
+		case outbid(b):
 			r.WaiversLost++
+		default:
+			r.FailedOther++
 		}
 	}
 
@@ -133,7 +151,7 @@ func WaiverActivity(managers []ManagerRef, bids []WaiverBid) WaiverSummary {
 				Season: win.Season, Week: win.Week,
 				PlayerID: win.PlayerID, Player: win.Player,
 				ManagerID: win.ManagerID, Manager: win.Manager,
-				Bid: win.Bid, Bidders: len(auction),
+				Bid: win.Bid, Bidders: 1 + len(beaten(auction, win.Bid)),
 			}
 			if ru, ok := runnerUp(auction, win.Bid); ok {
 				bid, overbid := ru.Bid, win.Bid-ru.Bid
@@ -173,15 +191,25 @@ func WaiverActivity(managers []ManagerRef, bids []WaiverBid) WaiverSummary {
 	return WaiverSummary{Managers: out, Claims: claims}
 }
 
-// runnerUp returns the highest losing bid in auction that is not above winningBid,
-// taking the earlier name (then manager_id) on a tied bid.
+// beaten returns the bids in auction that a winning bid of winningBid beat: claims
+// that lost to another owner and are not above it. Other winners, bids that failed
+// for another reason (roster, budget) and higher failed bids are not beaten by it.
+func beaten(auction []WaiverBid, winningBid int) []WaiverBid {
+	var out []WaiverBid
+	for _, b := range auction {
+		if outbid(b) && b.Bid <= winningBid {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// runnerUp returns the highest bid a winning bid of winningBid beat, taking the
+// earlier name (then manager_id) on a tied bid.
 func runnerUp(auction []WaiverBid, winningBid int) (WaiverBid, bool) {
 	var best WaiverBid
 	found := false
-	for _, b := range auction {
-		if b.Won || b.Bid > winningBid {
-			continue
-		}
+	for _, b := range beaten(auction, winningBid) {
 		if !found || b.Bid > best.Bid ||
 			(b.Bid == best.Bid && cmp.Or(strings.Compare(b.Manager, best.Manager), strings.Compare(b.ManagerID, best.ManagerID)) < 0) {
 			best, found = b, true

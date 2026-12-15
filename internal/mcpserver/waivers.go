@@ -17,14 +17,15 @@ import (
 const maxWaiverRows = 25
 
 const getWaiverActivityDescription = `Answers "who spends the most FAAB?", "who loses the most waiver claims?" and "who overpays on waivers?".
-One row per manager: waiver bids placed, waivers won and lost (a failed claim counts as lost), FAAB spent
-(sum of winning bids), contested wins and total overbid. Rows are sorted by bids placed, then FAAB spent,
-then name; every manager with a roster in the selected seasons is listed, with zeros if they never bid.
-Free-agent adds are not waiver bids.
-claims lists each won waiver with the winning bid, the runner-up (the highest losing bid on the same player
-in the same season and week, never above the winning bid), the overbid (winning bid minus runner-up bid) and
-the number of bidders. An uncontested claim has no runner-up and no overbid. Claims are in season and week
-order. Each list holds at most 25 rows; managers_truncated and truncated say when more existed.
+One row per manager: waiver bids placed, waivers won, waivers lost (failed claims that lost to another
+owner), failed_other (claims that failed for another reason: roster full, over budget, a locked drop),
+FAAB spent (sum of winning bids), contested wins and total overbid. Rows are sorted by bids placed, then
+FAAB spent, then name; every manager with a roster in the selected seasons is listed, with zeros if they
+never bid. Free-agent adds are not waiver bids.
+claims lists each won waiver with the winning bid, the runner-up (the highest bid on the same player in the
+same season and week that lost to another owner and is not above the winning bid), the overbid (winning bid
+minus runner-up bid) and bidders (the winner plus the bids it beat). An uncontested claim has no runner-up
+and no overbid. Claims are in season and week order. Each list holds at most 25 rows; managers_truncated and truncated say when more existed.
 season is optional; by default every season is included. Main league only: the 2020 supplemental league is
 excluded.
 Example: "Who overpaid the most on waivers in 2025?" -> get_waiver_activity(season: 2025).`
@@ -36,10 +37,10 @@ type getWaiverActivityInput struct {
 type waiverManagerRow struct {
 	ManagerID     string `json:"manager_id"`
 	Manager       string `json:"manager"`
-	BidsPlaced    int    `json:"bids_placed" jsonschema:"waiver bids placed: waivers_won + waivers_lost"`
+	BidsPlaced    int    `json:"bids_placed" jsonschema:"waiver bids placed: waivers_won + waivers_lost + failed_other"`
 	WaiversWon    int    `json:"waivers_won"`
-	WaiversLost   int    `json:"waivers_lost" jsonschema:"failed waiver claims"`
-	FailedOther   int    `json:"failed_other"`
+	WaiversLost   int    `json:"waivers_lost" jsonschema:"failed claims that lost to another owner (or have no failure reason)"`
+	FailedOther   int    `json:"failed_other" jsonschema:"failed claims for another reason: roster full, over budget, a locked drop"`
 	FAABSpent     int    `json:"faab_spent" jsonschema:"sum of winning bids"`
 	ContestedWins int    `json:"contested_wins" jsonschema:"won waivers that had a runner-up"`
 	OverbidTotal  int    `json:"overbid_total" jsonschema:"sum of overbids over contested wins"`
@@ -57,7 +58,7 @@ type waiverClaimRow struct {
 	RunnerUp    string `json:"runner_up,omitempty" jsonschema:"the highest losing bidder; absent when uncontested"`
 	RunnerUpBid *int   `json:"runner_up_bid,omitempty"`
 	Overbid     *int   `json:"overbid,omitempty" jsonschema:"bid minus runner_up_bid; absent when uncontested"`
-	Bidders     int    `json:"bidders"`
+	Bidders     int    `json:"bidders" jsonschema:"the winner plus the bids it beat"`
 }
 
 type getWaiverActivityOutput struct {
@@ -119,7 +120,7 @@ func registerGetWaiverActivity(s *mcp.Server, repo *analytics.Repository, timeou
 					TransactionID: b.TransactionID, Season: b.Season, Week: b.Week,
 					ManagerID: b.ManagerID, Manager: b.ManagerName,
 					PlayerID: b.PlayerID, Player: b.PlayerName,
-					Bid: b.WaiverBid, Won: b.Status == "complete",
+					Bid: b.WaiverBid, Won: b.Status == "complete", Notes: b.Notes,
 				})
 			}
 
@@ -133,7 +134,7 @@ func registerGetWaiverActivity(s *mcp.Server, repo *analytics.Repository, timeou
 			for _, m := range summary.Managers {
 				managerRows = append(managerRows, waiverManagerRow{
 					ManagerID: m.ManagerID, Manager: m.Name,
-					BidsPlaced: m.BidsPlaced, WaiversWon: m.WaiversWon, WaiversLost: m.WaiversLost,
+					BidsPlaced: m.BidsPlaced, WaiversWon: m.WaiversWon, WaiversLost: m.WaiversLost, FailedOther: m.FailedOther,
 					FAABSpent: m.FAABSpent, ContestedWins: m.ContestedWins, OverbidTotal: m.OverbidTotal,
 				})
 			}
