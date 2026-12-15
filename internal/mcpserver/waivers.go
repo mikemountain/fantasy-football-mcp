@@ -2,9 +2,13 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"ffmcp/internal/analytics"
+	"ffmcp/internal/stats"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -66,11 +70,113 @@ type getWaiverActivityOutput struct {
 	Note              string             `json:"note,omitempty"`
 }
 
-// registerGetWaiverActivity registers get_waiver_activity. Not implemented yet ([red]).
 func registerGetWaiverActivity(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
-	_, _ = repo, timeout
 	mcp.AddTool(s, &mcp.Tool{Name: "get_waiver_activity", Description: getWaiverActivityDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getWaiverActivityInput) (*mcp.CallToolResult, getWaiverActivityOutput, error) {
-			return nil, getWaiverActivityOutput{Managers: []waiverManagerRow{}, Claims: []waiverClaimRow{}}, nil
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+
+			seasons, err := repo.ListSeasons(ctx, analytics.ListSeasonsOptions{})
+			if err != nil {
+				return nil, getWaiverActivityOutput{}, fmt.Errorf("get_waiver_activity: %w", err)
+			}
+			selected, errRes := selectWaiverSeasons(seasons, in.Season)
+			if errRes != nil {
+				return errRes, getWaiverActivityOutput{}, nil
+			}
+
+			// Managers: everyone with a roster in the selected seasons.
+			var managers []stats.ManagerRef
+			seen := map[string]bool{}
+			for _, season := range selected {
+				standings, err := repo.GetSeasonStandings(ctx, analytics.SeasonStandingsOptions{LeagueID: season.LeagueID})
+				if err != nil {
+					return nil, getWaiverActivityOutput{}, fmt.Errorf("get_waiver_activity: %w", err)
+				}
+				for _, st := range standings.Standings {
+					if st.ManagerID != "" && !seen[st.ManagerID] {
+						seen[st.ManagerID] = true
+						managers = append(managers, stats.ManagerRef{ManagerID: st.ManagerID, Name: st.CanonicalName})
+					}
+				}
+			}
+
+			// Every waiver bid, won or lost: TopBids holds them all when its limit is unbounded.
+			faabSeason := 0
+			if in.Season != nil {
+				faabSeason = *in.Season
+			}
+			faab, err := repo.GetFAABStats(ctx, analytics.FAABStatsOptions{
+				IncludeFailed: true, Season: faabSeason, TopBidsLimit: math.MaxInt,
+			})
+			if err != nil {
+				return nil, getWaiverActivityOutput{}, fmt.Errorf("get_waiver_activity: %w", err)
+			}
+			bids := make([]stats.WaiverBid, 0, len(faab.TopBids))
+			for _, b := range faab.TopBids {
+				bids = append(bids, stats.WaiverBid{
+					TransactionID: b.TransactionID, Season: b.Season, Week: b.Week,
+					ManagerID: b.ManagerID, Manager: b.ManagerName,
+					PlayerID: b.PlayerID, Player: b.PlayerName,
+					Bid: b.WaiverBid, Won: b.Status == "complete",
+				})
+			}
+
+			summary := stats.WaiverActivity(managers, bids)
+			out := getWaiverActivityOutput{
+				Season:        in.Season,
+				TotalManagers: len(summary.Managers),
+				TotalClaims:   len(summary.Claims),
+			}
+			managerRows := make([]waiverManagerRow, 0, len(summary.Managers))
+			for _, m := range summary.Managers {
+				managerRows = append(managerRows, waiverManagerRow{
+					ManagerID: m.ManagerID, Manager: m.Name,
+					BidsPlaced: m.BidsPlaced, WaiversWon: m.WaiversWon, WaiversLost: m.WaiversLost,
+					FAABSpent: m.FAABSpent, ContestedWins: m.ContestedWins, OverbidTotal: m.OverbidTotal,
+				})
+			}
+			claimRows := make([]waiverClaimRow, 0, len(summary.Claims))
+			for _, c := range summary.Claims {
+				claimRows = append(claimRows, waiverClaimRow{
+					Season: c.Season, Week: c.Week, PlayerID: c.PlayerID, Player: c.Player,
+					ManagerID: c.ManagerID, Manager: c.Manager, Bid: c.Bid,
+					RunnerUpID: c.RunnerUpID, RunnerUp: c.RunnerUp, RunnerUpBid: c.RunnerUpBid,
+					Overbid: c.Overbid, Bidders: c.Bidders,
+				})
+			}
+			out.Managers, out.ManagersTruncated = capList(managerRows, maxWaiverRows)
+			out.Claims, out.Truncated = capList(claimRows, maxWaiverRows)
+
+			var notes []string
+			if out.ManagersTruncated {
+				notes = append(notes, fmt.Sprintf("managers shows the first %d of %d managers", maxWaiverRows, out.TotalManagers))
+			}
+			if out.Truncated {
+				notes = append(notes, fmt.Sprintf("claims shows the first %d of %d won waivers", maxWaiverRows, out.TotalClaims))
+			}
+			if out.TotalClaims == 0 {
+				notes = append(notes, "no waiver claims were won in the selected seasons")
+			}
+			out.Note = strings.Join(notes, "; ")
+			return nil, out, nil
 		})
+}
+
+// selectWaiverSeasons returns the main-league seasons to report: all of them, or
+// the one asked for. A season the league never had is an IsError result listing
+// the seasons to retry with.
+func selectWaiverSeasons(seasons []analytics.SeasonSummary, season *int) ([]analytics.SeasonSummary, *mcp.CallToolResult) {
+	if season == nil {
+		return seasons, nil
+	}
+	names := make([]string, 0, len(seasons))
+	for _, s := range seasons {
+		if s.Season == *season {
+			return []analytics.SeasonSummary{s}, nil
+		}
+		names = append(names, fmt.Sprint(s.Season))
+	}
+	return nil, toolError(fmt.Sprintf("season: the league has no season %d. Seasons: %s. Retry with one of these, or omit season for every season.",
+		*season, joinCapped(names)))
 }
