@@ -111,13 +111,6 @@ func derefInt(p *int) int {
 	return *p
 }
 
-func derefFloat(p *float64) float64 {
-	if p == nil {
-		return 0
-	}
-	return *p
-}
-
 func effectivePoints(points float64, customPoints *float64) float64 {
 	if customPoints != nil {
 		return roundTo(*customPoints, 2)
