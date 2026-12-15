@@ -156,6 +156,9 @@ A change with no `from` value is a new scoring key. `data_as_of` is 2026 week 13
 - "j" → **candidates** `jasmin`, `joecarrigan`, with no `manager_id`. It doesn't guess.
 - "Michael" and "Zed" → `IsError`: "no manager matches … Managers: BigTuna1, CMPunk019, … Retry
   with one of these names."
+- Bug 2 rerun (commit `02528d4`, Node stdio client): `"3"` and `"10"` → `IsError` listing the 13
+  managers (no longer prefix-matching numeric `manager_id`s); exact `manager_id` `"337824281582915584"`
+  → `aj4`; exact merged `sleeper_user_id` `"598944073444806656"` → `raviraaaj` (`449340099428085760`).
 
 ✅
 
@@ -189,6 +192,7 @@ overbid 8 on Wade Waiver), but the tools are stretch tickets S1 (`get_keeper_his
 | `get_leaderboard(metric: "most_trades")` | `IsError` listing the 7 valid metrics |
 | `resolve_manager(name: "Zed")` | `IsError` listing the 13 managers |
 | `query_game_splits(manager: "mikemountain", opponent: "Mike")` (rerun) | `IsError`: "opponent "Mike" is the same manager as manager "mikemountain" (mikemountain): omit opponent to see every game, or name someone else" |
+| `resolve_manager(name: "3")` / `resolve_manager(name: "10")` (Bug 2 rerun) | `IsError` listing the 13 managers (numeric ID prefixes no longer match) |
 
 ## Also seen
 - `query_game_splits(manager: "mikemountain", scope: "playoffs")`: **9-0** in winners-bracket games
