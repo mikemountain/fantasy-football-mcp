@@ -13,7 +13,7 @@ import (
 )
 
 const resolveManagerDescription = `Resolves a name to one league manager's canonical manager_id.
-Matches manager ids, canonical names, Sleeper display names and usernames, ignoring case:
+Matches manager ids (exact only), canonical names, Sleeper display names and usernames, ignoring case:
 exact matches win, otherwise names that start with the input. One match returns manager_id and name;
 several return candidates and no manager_id (it never guesses: ask the user which one). candidates holds
 at most 25 managers; truncated and total_candidates say when more matched.
@@ -72,15 +72,20 @@ func registerResolveManager(s *mcp.Server, repo *analytics.Repository, timeout t
 		})
 }
 
-// matchManagers returns the managers with a name equal to query, ignoring case,
+// matchManagers returns the managers with an ID or name equal to query, ignoring case,
 // or, when there are none, the managers with a name that starts with query.
+// IDs (manager_id and merged sleeper_user_id) only match on exact equality.
 // Each manager appears once; the result is sorted by name.
 func matchManagers(managers []analytics.ManagerInfo, query string) []managerRef {
 	q := strings.ToLower(query)
 	var exact, prefix []managerRef
 	for _, m := range managers {
 		ref := managerRef{ManagerID: m.ManagerID, Name: m.CanonicalName}
-		isExact, isPrefix := false, false
+		isExact := strings.EqualFold(m.ManagerID, query)
+		for _, a := range m.Aliases {
+			isExact = isExact || strings.EqualFold(a.SleeperUserID, query)
+		}
+		isPrefix := false
 		for _, n := range managerSearchNames(m) {
 			n = strings.ToLower(strings.TrimSpace(n))
 			if n == "" {
@@ -105,7 +110,7 @@ func matchManagers(managers []analytics.ManagerInfo, query string) []managerRef 
 }
 
 func managerSearchNames(m analytics.ManagerInfo) []string {
-	names := []string{m.ManagerID, m.CanonicalName}
+	names := []string{m.CanonicalName}
 	for _, a := range m.Aliases {
 		names = append(names, a.DisplayName, a.Username)
 	}
