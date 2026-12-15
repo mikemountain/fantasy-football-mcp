@@ -4,6 +4,11 @@ Manual client run on 2026-12-14 against `data/league.db` (data as of **2026 week
 The client was a throwaway Go program that started `bin/ffmcp-server` over stdio with the
 go-sdk `CommandTransport` and made each call below as an MCP client would.
 
+**Rerun after the code-review fixes** (same day, same data, commits `48584f7`–`e2c256f`), using a
+throwaway Node stdio client: #2, #3–#8, #10, #14 and the extra checks below were called again.
+Only #2 changed; it was wrong before. The rest are unchanged and are noted where the rerun
+confirmed something new.
+
 The questions come from the EXPECTED block of `testdata/fixture.sql`, which is the hand-checked
 version of the same questions. The fixture managers (Michael, Dave, Daniel, Chris) don't exist in
 the real league, which uses Sleeper usernames. Each question was asked about a real manager instead:
@@ -34,13 +39,17 @@ and the list isn't truncated.
 ✅ Sorted by the opponent's win %, then point diff, as in the fixture (Dave above Daniel on point diff).
 
 ## 2. Michael vs Chris, including playoffs (`mikemountain` vs `BigTuna1`)
-**Tool chain:** `get_head_to_head(manager: "mikemountain", opponent: "BigTuna1")`, then the same with `scope: "all"`
+**Tool chain:** `get_head_to_head(manager: "mikemountain", opponent: "BigTuna1")`, then the same with `scope: "playoffs"` and `scope: "all"`
 
-**Answer:** Regular season **2-7** (914.52 – 1094.44, −179.92). With playoffs (`scope: "all"`)
-**2-8**: the extra game is a 2024 week 16 losers-bracket loss, 127.78 – 155.78.
-His biggest win was 127.16 – 99.90 (2023 W14). His biggest loss was 58.22 – 115.70 (2022 W4).
+**Answer:** Regular season **2-7** (914.52 – 1094.44, −179.92). They have **never met in the
+playoffs** (`scope: "playoffs"`, the winners bracket: 0-0). With every bracket (`scope: "all"`)
+it is **2-8**: the extra game is a 2024 week 16 losers-bracket loss, 127.78 – 155.78, which is
+not a playoff meeting. His biggest win was 127.16 – 99.90 (2023 W14). His biggest loss was
+58.22 – 115.70 (2022 W4).
 
-✅ `scope: "all"` adds the playoff meeting, as in the fixture (2-0-1 → including the losers-bracket game).
+✅ Corrected in the rerun. The first run called the losers-bracket game "the playoff meeting",
+because it used `scope: "all"`, and so did the `rivalry_report` prompt. Playoffs means the
+winners bracket only; the prompt now asks for `scope: "playoffs"` (commit `f438b77`).
 
 ## 3. Who scores the most and the fewest points per game?
 **Tool chain:** `get_leaderboard(metric: "ppg", limit: 13)`
@@ -114,7 +123,9 @@ mikemountain in week 1 is **2-5**: he lost every week 1 from 2019 to 2024 and wo
 most close games (16, 8-8). mikemountain is **4-3** in 7 close games, including a
 118.80 – 118.74 win over jasmin (2026 W12) and an 89.76 – 89.82 loss to mnquick (2026 W9). There are no regular-season ties in the real data.
 
-✅ The leaderboard and the splits tool agree for mikemountain (4-3).
+✅ The leaderboard and the splits tool agree for mikemountain (4-3). The rerun after the
+close-margin fix (`48584f7`) gives the same answers: no game in the real data, in any bracket,
+was decided by exactly 5.00 points (`max_margin` 5 and 5.01 match the same games for every manager).
 
 ## 11. What is the biggest single-game margin?
 **Tool chain:** `get_head_to_head(manager: <each of the 13 managers>, scope: "all")`, then take the largest `opponent_biggest_win` / `opponent_biggest_loss` margin
@@ -156,8 +167,10 @@ A change with no `from` value is a new scoring key. `data_as_of` is 2026 week 13
 from the previous season's roster up to 3 times…" Each year a player is kept, his draft round moves
 one round earlier. Free-agent pickups can be kept for a 7th-round pick.
 
-✅ The prompt embedded the constitution as a resource (12,361 characters, headings intact). Its
+✅ The prompt embedded the constitution as a resource (12,361 bytes, headings intact). Its
 instructions make the model say plainly when the document is silent, which is what happened here.
+The rerun after the text-box fix (`17e93c5`) extracts the same 12,361 bytes: the real constitution
+has no text boxes.
 
 ## 15. Keeper history and waiver overbids
 **Tool chain:** none
@@ -175,9 +188,17 @@ overbid 8 on Wade Waiver), but the tools are stretch tickets S1 (`get_keeper_his
 | `get_head_to_head(manager: "mikemountain", scope: "x")` | `IsError`: "scope "x" is not valid: use regular (default), playoffs or all" |
 | `get_leaderboard(metric: "most_trades")` | `IsError` listing the 7 valid metrics |
 | `resolve_manager(name: "Zed")` | `IsError` listing the 13 managers |
+| `query_game_splits(manager: "mikemountain", opponent: "Mike")` (rerun) | `IsError`: "opponent "Mike" is the same manager as manager "mikemountain" (mikemountain): omit opponent to see every game, or name someone else" |
 
 ## Also seen
 - `query_game_splits(manager: "mikemountain", scope: "playoffs")`: **9-0** in winners-bracket games
   (weeks 15–17 of 2021, 2023 and 2025).
+- Rerun, `after_result` with `scope: "playoffs"`: **9-0 after a win, 0-0 after a loss**. Each
+  season's first playoff game (week 15) now looks back to the week-14 regular-season game, a win in
+  2021, 2023 and 2025 (commit `bb13373`). Before the fix, week 15 had no previous game, so
+  "after a win" would have shown only 6 games.
 - `rivalry_report(manager_a: "mikemountain", manager_b: "BigTuna1")` returned instructions that name
   `resolve_manager`, `get_head_to_head` and `query_game_splits`, which are the registered names.
+  In the rerun, step 2 asks for `scope = "playoffs"` (winners bracket only) for playoff meetings.
+- Rerun, leaderboards (#3–#7, #10): every value and order is unchanged. Rows that show the same
+  value share a rank (e.g. close games: mnquick and raviraaaj, both .538, are both 5th).
