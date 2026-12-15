@@ -39,7 +39,19 @@ INSERT INTO players (player_id, full_name, first_name, last_name, position, nfl_
     ('p_kept',   'Kyle Kept',   'Kyle', 'Kept',   'WR', 'MTL', 'Active', 1),
     ('p_wade',   'Wade Waiver', 'Wade', 'Waiver', 'WR', 'OTT', 'Active', 1),
     ('p_fred',   'Fred Faab',   'Fred', 'Faab',   'TE', 'CGY', 'Active', 1),
-    ('p_free',   'Frank Free',  'Frank','Free',   'RB', 'EDM', 'Active', 1);
+    ('p_free',   'Frank Free',  'Frank','Free',   'RB', 'EDM', 'Active', 1),
+    -- Drafted players (see "Draft analysis" below)
+    ('p_ryan',    'Ryan Runner',   'Ryan',    'Runner',   'RB', 'TOR', 'Active', 1),
+    ('p_quinn',   'Quinn Passer',  'Quinn',   'Passer',   'QB', 'MTL', 'Active', 1),
+    ('p_wally',   'Wally Wideout', 'Wally',   'Wideout',  'WR', 'OTT', 'Active', 1),
+    ('p_rex',     'Rex Rusher',    'Rex',     'Rusher',   'RB', 'CGY', 'Active', 1),
+    ('p_willy',   'Willy Wing',    'Willy',   'Wing',     'WR', 'EDM', 'Active', 1),
+    ('p_quentin', 'Quentin Arm',   'Quentin', 'Arm',      'QB', 'WPG', 'Active', 1),
+    ('p_ricky',   'Ricky Reserve', 'Ricky',   'Reserve',  'RB', 'BC',  'Active', 1),
+    ('p_walt',    'Walt Slot',     'Walt',    'Slot',     'WR', 'SSK', 'Active', 1),
+    ('p_larry',   'Larry Late',    'Larry',   'Late',     'RB', 'HAM', 'Active', 1),
+    ('p_wes',     'Wes Late',      'Wes',     'Late',     'WR', 'TOR', 'Active', 1),
+    ('p_quincy',  'Quincy Backup', 'Quincy',  'Backup',   'QB', 'MTL', 'Active', 1);
 
 -- ============================================================================
 -- Leagues, roster slots, scoring rules
@@ -180,7 +192,22 @@ INSERT INTO team_week_players (league_id, week, roster_id, player_id, points, is
     ('L2026', 1, 1, 'p_keeper', 18.0, 1, 1, 'RB'),
     ('L2026', 2, 1, 'p_keeper', 22.0, 1, 1, 'RB'),
     ('L2026', 3, 1, 'p_keeper', 25.0, 1, 1, 'RB'),
-    ('L2026', 4, 1, 'p_keeper',  0.0, 1, 1, 'RB');   -- PENDING week, excluded
+    ('L2026', 4, 1, 'p_keeper',  0.0, 1, 1, 'RB'),   -- PENDING week, excluded
+    -- Draft analysis: each 2025 drafted player's regular-season points sit in week 1
+    -- on the drafting roster, except where noted.
+    ('L2025', 1, 1, 'p_ryan',    60.0, 1, 1, 'RB'),
+    ('L2025', 4, 1, 'p_ryan',    12.0, 1, 1, 'RB'),   -- W4 losers bracket: playoff, not counted
+    ('L2025', 1, 2, 'p_quinn',   90.0, 1, 0, 'QB'),
+    ('L2025', 1, 3, 'p_wally',   50.0, 1, 2, 'FLEX'),
+    ('L2025', 1, 4, 'p_rex',     30.0, 1, 1, 'RB'),
+    ('L2025', 1, 4, 'p_willy',   45.0, 1, 2, 'FLEX'),
+    ('L2025', 1, 3, 'p_quentin', 70.0, 1, 0, 'QB'),
+    ('L2025', 1, 2, 'p_ricky',   40.0, 1, 1, 'RB'),
+    ('L2025', 1, 1, 'p_walt',    20.0, 1, 2, 'FLEX'),
+    ('L2025', 1, 2, 'p_larry',   30.0, 0, NULL, NULL), -- on Dave's bench in W1 ...
+    ('L2025', 2, 4, 'p_larry',   45.0, 1, 1, 'RB'),    -- ... then on Chris's roster in W2
+    ('L2025', 1, 3, 'p_wes',     55.0, 0, NULL, NULL),
+    ('L2025', 1, 4, 'p_quincy',  30.0, 0, NULL, NULL);
 
 -- ============================================================================
 -- Drafts and keepers
@@ -197,7 +224,22 @@ INSERT INTO draft_picks (draft_id, pick_no, league_id, round, draft_slot, pick_i
                          player_name_snapshot, position_snapshot, nfl_team_snapshot) VALUES
     ('D2025',  9, 'L2025', 3, 1, 1, 1, 'u_mike_old', 'mgr_michael', 'p_keeper', 1, 'Sam Keeper', 'RB', 'TOR'),
     ('D2026',  8, 'L2026', 2, 1, 4, 1, 'u_mike',     'mgr_michael', 'p_keeper', 1, 'Sam Keeper', 'RB', 'TOR'),
-    ('D2026', 10, 'L2026', 3, 2, 2, 2, 'u_dave',     'mgr_dave',    'p_kept',   1, 'Kyle Kept',  'WR', 'MTL');
+    ('D2026', 10, 'L2026', 3, 2, 2, 2, 'u_dave',     'mgr_dave',    'p_kept',   1, 'Kyle Kept',  'WR', 'MTL'),
+    -- Draft analysis: the rest of the 2025 snake draft (R1 slots 1-4, R2 4-1, R3 1-4) ...
+    ('D2025',  1, 'L2025', 1, 1, 1, 1, 'u_mike_old', 'mgr_michael', 'p_ryan',    0, 'Ryan Runner',   'RB', 'TOR'),
+    ('D2025',  2, 'L2025', 1, 2, 2, 2, 'u_dave',     'mgr_dave',    'p_quinn',   0, 'Quinn Passer',  'QB', 'MTL'),
+    ('D2025',  3, 'L2025', 1, 3, 3, 3, 'u_dan',      'mgr_daniel',  'p_wally',   0, 'Wally Wideout', 'WR', 'OTT'),
+    ('D2025',  4, 'L2025', 1, 4, 4, 4, 'u_chris',    'mgr_chris',   'p_rex',     0, 'Rex Rusher',    'RB', 'CGY'),
+    ('D2025',  5, 'L2025', 2, 4, 1, 4, 'u_chris',    'mgr_chris',   'p_willy',   0, 'Willy Wing',    'WR', 'EDM'),
+    ('D2025',  6, 'L2025', 2, 3, 2, 3, 'u_dan',      'mgr_daniel',  'p_quentin', 0, 'Quentin Arm',   'QB', 'WPG'),
+    ('D2025',  7, 'L2025', 2, 2, 3, 2, 'u_dave',     'mgr_dave',    'p_ricky',   0, 'Ricky Reserve', 'RB', 'BC'),
+    ('D2025',  8, 'L2025', 2, 1, 4, 1, 'u_mike_old', 'mgr_michael', 'p_walt',    0, 'Walt Slot',     'WR', 'SSK'),
+    ('D2025', 10, 'L2025', 3, 2, 2, 2, 'u_dave',     'mgr_dave',    'p_larry',   0, 'Larry Late',    'RB', 'HAM'),
+    ('D2025', 11, 'L2025', 3, 3, 3, 3, 'u_dan',      'mgr_daniel',  'p_wes',     0, 'Wes Late',      'WR', 'TOR'),
+    ('D2025', 12, 'L2025', 3, 4, 4, 4, 'u_chris',    'mgr_chris',   'p_quincy',  0, 'Quincy Backup', 'QB', 'MTL'),
+    -- ... and two 2026 picks of players drafted in 2025 (no 2026 points).
+    ('D2026',  2, 'L2026', 1, 2, 2, 2, 'u_dave',     'mgr_dave',    'p_quinn',   0, 'Quinn Passer',  'QB', 'MTL'),
+    ('D2026',  4, 'L2026', 1, 4, 4, 4, 'u_chris',    'mgr_chris',   'p_ryan',    0, 'Ryan Runner',   'RB', 'TOR');
 
 -- ============================================================================
 -- Transactions (waivers and free agents)
@@ -285,6 +327,42 @@ INSERT INTO transaction_assets (transaction_id, asset_type, direction, roster_id
 --   Michael lost a waiver once (bid 10). Chris lost once (bid 22).
 --   FAAB spent: Dave 30 (2025), Chris 5 (2026), others 0.
 --   Waiver bids placed (complete + failed): Chris 2, Dave 1, Michael 1, Daniel 0.
+--
+-- Draft analysis (main league, keepers left out unless include_keepers)
+--   A pick's value = the player's regular-season points that season on ANY roster.
+--   Ryan Runner 2025 = 60 (the 12 in the W4 playoff do not count).
+--   Larry Late  2025 = 30 (Dave, W1) + 45 (Chris, W2) = 75.
+--   Sam Keeper  2025 = 15 + 20 + 10 = 45 (keeper; W4 playoff 12 excluded).
+--
+--   2025 non-keeper picks by position (draft order -> finish rank):
+--     RB: Ryan p1 Michael 60 (2nd) | Rex p4 Chris 30 (4th) | Ricky p7 Dave 40 (3rd) | Larry p10 Dave 75 (1st)
+--     QB: Quinn p2 Dave 90 (1st)   | Quentin p6 Daniel 70 (2nd) | Quincy p12 Chris 30 (3rd)
+--     WR: Wally p3 Daniel 50 (2nd) | Willy p5 Chris 45 (3rd) | Walt p8 Michael 20 (4th) | Wes p11 Daniel 55 (1st)
+--
+--   Most drafted (non-keeper picks, all seasons):
+--     Ryan Runner: 2 managers (Michael 2025, Chris 2026), 2 times -> 1st
+--     Quinn Passer: 1 manager (Dave 2025, 2026), 2 times -> 2nd
+--     Everyone else: 1 manager, 1 time. Sam Keeper appears only with include_keepers
+--     (1 manager, 2 times).
+--
+--   Late hits, 2025, after_round 2 (round 3 only), hit_rank 2:
+--     Dave   1 of 1 (Larry Late, RB1)
+--     Daniel 1 of 1 (Wes Late, WR1)
+--     Chris  0 of 1 (Quincy Backup finished QB3)
+--     Michael has no late picks (his round-3 pick is a keeper).
+--   hit_rank omitted -> teams in the draft = 4, so Quincy (QB3) is a hit too: Chris 1 of 1.
+--
+--   Position value (S5), 2025: expected = points of the k-th best finisher, where k = draft order.
+--     RB: Ryan 60-75 = -15 | Rex 30-60 = -30 | Ricky 40-40 = 0 | Larry 75-30 = +45
+--         Dave (0+45)/2 = +22.5, Michael -15, Chris -30
+--     QB: Quinn 90-90, Quentin 70-70, Quincy 30-30: all 0
+--     WR: Wally 50-55 = -5 | Willy 45-50 = -5 | Walt 20-45 = -25 | Wes 55-20 = +35
+--         Daniel (-5+35)/2 = +15, Chris -5, Michael -25
+--
+--   Misses (S5), 2025: regret = best later same-position pick's points - this pick's points.
+--     Ryan->Larry 15, Rex->Larry 45, Ricky->Larry 35, Wally->Wes 5, Willy->Wes 10, Walt->Wes 35.
+--     Michael 50/2 = 25.00 per pick | Chris 55/3 = 18.33 | Dave 35/3 = 11.67 | Daniel 5/3 = 1.67
+--     Biggest single miss: Chris, Rex Rusher -> Larry Late, 45.
 --
 -- Name resolution
 --   "Mike", "MikeT", "mikey2019" -> mgr_michael

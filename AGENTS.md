@@ -15,11 +15,26 @@ constitution (.docx). The database is produced by a separate pipeline and is
 - Standard library for everything else. **Ask before adding any dependency.**
 
 ## Commands
-Created by TASKS.md ticket 0. Until then, use the `go` equivalents.
-- `make test`   — `go test -race ./...` (must pass before every `[green]` commit)
-- `make lint`   — `go vet ./...` and `staticcheck ./...`
-- `make run`    — `go run ./cmd/server -db data/league.db -constitution data/constitution.docx`
-- `make eval`   — runs `eval/questions.md` end-to-end checks against the real DB
+Use these `go` commands directly. They are the source of truth.
+- Test: `go test -race ./...` (must pass before every `[green]` commit).
+  `-race` needs a C compiler (gcc on Windows via MSYS2 UCRT64, Xcode Command Line
+  Tools on macOS). If it fails with a cgo or compiler error, run `go test ./...`
+  instead and say so in your report. Never install tools yourself.
+- Lint: `go vet ./...`, plus `staticcheck ./...` only if it is already on PATH.
+- Run: `go run ./cmd/server -db <abs path>/data/league.db -constitution <abs path>/data/constitution.docx`
+
+The `Makefile` (created by TASKS.md ticket 0) wraps exactly these commands for
+reviewers on macOS and Linux: `make test`, `make lint`, `make run`. The primary
+developer machine is Windows without `make`, so don't rely on it.
+
+## Portability (built on Windows, reviewed on macOS)
+- Build paths with `filepath.Join`; never hard-code `/` or `\` separators.
+- The server is launched by an MCP client from an unknown working directory.
+  `-db` and `-constitution` must be absolute paths, or are resolved relative to
+  the executable, never to the current working directory. Fail fast with a clear
+  error naming the path that wasn't found.
+- Tests find the repo root by walking up to `go.mod`, not by assuming the working directory.
+- Shell scripts use LF line endings (`.gitattributes`: `*.sh text eol=lf`).
 
 ## Layout
 Module path is `ffmcp`. Every package keeps its SQL as constants in its own
