@@ -199,6 +199,7 @@ func TestHandlersHonourQueryTimeout(t *testing.T) {
 		{"get_leaderboard", map[string]any{"metric": "ppg"}},
 		{"get_keeper_history", map[string]any{}},
 		{"get_waiver_activity", map[string]any{}},
+		{"get_draft_report", map[string]any{"report": "most_drafted"}},
 	}
 	for _, tt := range tools {
 		t.Run(tt.name, func(t *testing.T) {
@@ -243,6 +244,7 @@ var invalidInput = map[string]map[string]any{
 	"get_leaderboard":     {"metric": "nope"},
 	"get_keeper_history":  {"manager": "Zed"},
 	"get_waiver_activity": {"season": 1999},
+	"get_draft_report":    {"report": "nope"},
 }
 
 // Ticket 9 acceptance: every registered tool has an example question, names its

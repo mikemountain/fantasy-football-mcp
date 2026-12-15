@@ -1,0 +1,364 @@
+package mcpserver_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// draftReportResult mirrors get_draft_report's structured output as a client sees it.
+type draftReportResult struct {
+	Report  string `json:"report"`
+	Filters struct {
+		SeasonFrom     *int   `json:"season_from"`
+		SeasonTo       *int   `json:"season_to"`
+		Position       string `json:"position"`
+		IncludeKeepers bool   `json:"include_keepers"`
+		AfterRound     *int   `json:"after_round"`
+		HitRank        *int   `json:"hit_rank"`
+		Limit          int    `json:"limit"`
+	} `json:"filters"`
+	MostDrafted []struct {
+		PlayerID  string   `json:"player_id"`
+		Player    string   `json:"player"`
+		Position  string   `json:"position"`
+		Managers  int      `json:"managers"`
+		Times     int      `json:"times_drafted"`
+		Seasons   []int    `json:"seasons"`
+		DraftedBy []string `json:"drafted_by"`
+	} `json:"most_drafted"`
+	LateHits []struct {
+		ManagerID string  `json:"manager_id"`
+		Manager   string  `json:"manager"`
+		LatePicks int     `json:"late_picks"`
+		Hits      int     `json:"hits"`
+		HitRate   float64 `json:"hit_rate"`
+		HitList   []struct {
+			Season     int     `json:"season"`
+			Round      int     `json:"round"`
+			PickNo     int     `json:"pick_no"`
+			PlayerID   string  `json:"player_id"`
+			Player     string  `json:"player"`
+			Position   string  `json:"position"`
+			Points     float64 `json:"points"`
+			FinishRank int     `json:"finish_rank"`
+		} `json:"hit_list"`
+	} `json:"late_hits"`
+	Total     int    `json:"total"`
+	Truncated bool   `json:"truncated"`
+	Note      string `json:"note"`
+}
+
+func callDraftReport(t *testing.T, cs *mcp.ClientSession, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_draft_report", Arguments: args})
+	if err != nil {
+		t.Fatalf("CallTool(get_draft_report, %v): %v", args, err)
+	}
+	return res
+}
+
+func decodeDraftReport(t *testing.T, res *mcp.CallToolResult) draftReportResult {
+	t.Helper()
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal structured content: %v", err)
+	}
+	var out draftReportResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode structured content %s: %v", raw, err)
+	}
+	return out
+}
+
+// mostDraftedKeys renders rows as "player managers/times seasons by".
+func mostDraftedKeys(r draftReportResult) []string {
+	var keys []string
+	for _, p := range r.MostDrafted {
+		keys = append(keys, fmt.Sprintf("%s %d/%d %v %v", p.Player, p.Managers, p.Times, p.Seasons, p.DraftedBy))
+	}
+	return keys
+}
+
+// lateHitKeys renders rows as "manager hits/late rate [player pos rank points (season rd pick)]".
+func lateHitKeys(r draftReportResult) []string {
+	var keys []string
+	for _, m := range r.LateHits {
+		var hits []string
+		for _, h := range m.HitList {
+			hits = append(hits, fmt.Sprintf("%s %s%d %.1f (%d r%d p%d)",
+				h.Player, h.Position, h.FinishRank, h.Points, h.Season, h.Round, h.PickNo))
+		}
+		keys = append(keys, fmt.Sprintf("%s %d/%d %.3f %v", m.Manager, m.Hits, m.LatePicks, m.HitRate, hits))
+	}
+	return keys
+}
+
+func ptr(v int) *int { return &v }
+
+func intOrNil(p *int) string {
+	if p == nil {
+		return "nil"
+	}
+	return fmt.Sprint(*p)
+}
+
+// Expected values: the "Draft analysis" block of testdata/fixture.sql.
+func TestGetDraftReportMostDrafted(t *testing.T) {
+	cs := connectFixture(t)
+
+	tests := []struct {
+		name          string
+		args          map[string]any
+		want          []string
+		wantTotal     int
+		wantTruncated bool
+	}{
+		{
+			// 11 non-keeper players; the default limit of 10 drops the last by name.
+			name: "default: keepers left out, limit 10",
+			args: map[string]any{"report": "most_drafted"},
+			want: []string{
+				"Ryan Runner 2/2 [2025 2026] [Michael Chris]",
+				"Quinn Passer 1/2 [2025 2026] [Dave Dave]",
+				"Larry Late 1/1 [2025] [Dave]",
+				"Quentin Arm 1/1 [2025] [Daniel]",
+				"Quincy Backup 1/1 [2025] [Chris]",
+				"Rex Rusher 1/1 [2025] [Chris]",
+				"Ricky Reserve 1/1 [2025] [Dave]",
+				"Wally Wideout 1/1 [2025] [Daniel]",
+				"Walt Slot 1/1 [2025] [Michael]",
+				"Wes Late 1/1 [2025] [Daniel]",
+			},
+			wantTotal:     11,
+			wantTruncated: true,
+		},
+		{
+			// Sam Keeper (Michael 2025 and 2026) ties Quinn on 1/2 and follows by name.
+			name: "include_keepers adds Sam Keeper and Kyle Kept",
+			args: map[string]any{"report": "most_drafted", "include_keepers": true, "limit": 3},
+			want: []string{
+				"Ryan Runner 2/2 [2025 2026] [Michael Chris]",
+				"Quinn Passer 1/2 [2025 2026] [Dave Dave]",
+				"Sam Keeper 1/2 [2025 2026] [Michael Michael]",
+			},
+			wantTotal:     13,
+			wantTruncated: true,
+		},
+		{
+			// 2026 alone: Quinn (Dave) and Ryan (Chris) once each, by name.
+			name: "one season",
+			args: map[string]any{"report": "most_drafted", "season_from": 2026, "season_to": 2026},
+			want: []string{
+				"Quinn Passer 1/1 [2026] [Dave]",
+				"Ryan Runner 1/1 [2026] [Chris]",
+			},
+			wantTotal: 2,
+		},
+		{
+			// position is case-insensitive.
+			name: "position filter",
+			args: map[string]any{"report": "most_drafted", "position": "qb"},
+			want: []string{
+				"Quinn Passer 1/2 [2025 2026] [Dave Dave]",
+				"Quentin Arm 1/1 [2025] [Daniel]",
+				"Quincy Backup 1/1 [2025] [Chris]",
+			},
+			wantTotal: 3,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := callDraftReport(t, cs, tt.args)
+			if res.IsError {
+				t.Fatalf("IsError = true: %s", resultText(res))
+			}
+			got := decodeDraftReport(t, res)
+			if got.Report != "most_drafted" {
+				t.Errorf("report = %q, want most_drafted", got.Report)
+			}
+			if keys := mostDraftedKeys(got); !slices.Equal(keys, tt.want) {
+				t.Errorf("most_drafted:\n got  %q\n want %q", keys, tt.want)
+			}
+			if got.Total != tt.wantTotal || got.Truncated != tt.wantTruncated {
+				t.Errorf("total = %d, truncated = %t; want %d, %t", got.Total, got.Truncated, tt.wantTotal, tt.wantTruncated)
+			}
+			if tt.wantTruncated && !strings.Contains(got.Note, "limit") {
+				t.Errorf("note = %q, want it to say rows were cut and how to see more (limit)", got.Note)
+			}
+			if len(got.LateHits) != 0 {
+				t.Errorf("late_hits has %d rows in a most_drafted report", len(got.LateHits))
+			}
+		})
+	}
+}
+
+func TestGetDraftReportMostDraftedFilters(t *testing.T) {
+	cs := connectFixture(t)
+	got := decodeDraftReport(t, callDraftReport(t, cs, map[string]any{"report": "most_drafted", "position": "rb"}))
+	f := got.Filters
+	if f.Position != "RB" || f.IncludeKeepers || f.Limit != 10 || f.SeasonFrom != nil || f.SeasonTo != nil {
+		t.Errorf("filters = %+v, want position RB, include_keepers false, limit 10, no seasons", f)
+	}
+	if f.AfterRound != nil || f.HitRank != nil {
+		t.Errorf("filters after_round = %s, hit_rank = %s; want both absent outside late_hits",
+			intOrNil(f.AfterRound), intOrNil(f.HitRank))
+	}
+	if len(got.MostDrafted) == 0 {
+		t.Fatal("most_drafted is empty, want Ryan Runner first")
+	}
+	if got.MostDrafted[0].PlayerID != "p_ryan" || got.MostDrafted[0].Position != "RB" {
+		t.Errorf("first row = %+v, want p_ryan at RB", got.MostDrafted[0])
+	}
+}
+
+func TestGetDraftReportLateHits(t *testing.T) {
+	cs := connectFixture(t)
+
+	tests := []struct {
+		name           string
+		args           map[string]any
+		want           []string
+		wantAfterRound int
+		wantHitRank    *int
+	}{
+		{
+			// Round 3 of 2025: Larry RB1 and Wes WR1 are top 2; Quincy is QB3.
+			// Michael's round-3 pick is a keeper. Daniel and Dave tie: name order.
+			// Larry's 75 = 30 for Dave + 45 for Chris (any roster).
+			name: "2025, after round 2, top 2",
+			args: map[string]any{"report": "late_hits", "season_from": 2025, "season_to": 2025, "after_round": 2, "hit_rank": 2},
+			want: []string{
+				"Daniel 1/1 1.000 [Wes Late WR1 55.0 (2025 r3 p11)]",
+				"Dave 1/1 1.000 [Larry Late RB1 75.0 (2025 r3 p10)]",
+				"Chris 0/1 0.000 []",
+			},
+			wantAfterRound: 2,
+			wantHitRank:    ptr(2),
+		},
+		{
+			// hit_rank omitted: the draft's 4 teams, so Quincy's QB3 is a hit too.
+			name: "hit_rank defaults to teams",
+			args: map[string]any{"report": "late_hits", "after_round": 2},
+			want: []string{
+				"Chris 1/1 1.000 [Quincy Backup QB3 30.0 (2025 r3 p12)]",
+				"Daniel 1/1 1.000 [Wes Late WR1 55.0 (2025 r3 p11)]",
+				"Dave 1/1 1.000 [Larry Late RB1 75.0 (2025 r3 p10)]",
+			},
+			wantAfterRound: 2,
+		},
+		{
+			name:           "position filter",
+			args:           map[string]any{"report": "late_hits", "after_round": 2, "hit_rank": 2, "position": "RB"},
+			want:           []string{"Dave 1/1 1.000 [Larry Late RB1 75.0 (2025 r3 p10)]"},
+			wantAfterRound: 2,
+			wantHitRank:    ptr(2),
+		},
+		{
+			// 2026 rounds 2-3 hold only keepers. With them: Sam Keeper (65) is RB1 ahead
+			// of Ryan Runner (0); Kyle Kept is the only WR but never scored, and a pick
+			// with no points is never a hit.
+			name: "keepers count when included",
+			args: map[string]any{"report": "late_hits", "season_from": 2026, "after_round": 1, "hit_rank": 2, "include_keepers": true},
+			want: []string{
+				"Michael 1/1 1.000 [Sam Keeper RB1 65.0 (2026 r2 p8)]",
+				"Dave 0/1 0.000 []",
+			},
+			wantAfterRound: 1,
+			wantHitRank:    ptr(2),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := callDraftReport(t, cs, tt.args)
+			if res.IsError {
+				t.Fatalf("IsError = true: %s", resultText(res))
+			}
+			got := decodeDraftReport(t, res)
+			if keys := lateHitKeys(got); !slices.Equal(keys, tt.want) {
+				t.Errorf("late_hits:\n got  %q\n want %q", keys, tt.want)
+			}
+			if got.Total != len(tt.want) || got.Truncated {
+				t.Errorf("total = %d, truncated = %t; want %d, false", got.Total, got.Truncated, len(tt.want))
+			}
+			if got.Filters.AfterRound == nil || *got.Filters.AfterRound != tt.wantAfterRound {
+				t.Errorf("filters.after_round = %s, want %d", intOrNil(got.Filters.AfterRound), tt.wantAfterRound)
+			}
+			if intOrNil(got.Filters.HitRank) != intOrNil(tt.wantHitRank) {
+				t.Errorf("filters.hit_rank = %s, want %s", intOrNil(got.Filters.HitRank), intOrNil(tt.wantHitRank))
+			}
+			if len(got.MostDrafted) != 0 {
+				t.Errorf("most_drafted has %d rows in a late_hits report", len(got.MostDrafted))
+			}
+		})
+	}
+}
+
+// The fixture's drafts have 3 rounds, so the default after_round of 8 leaves no
+// late picks: an empty answer with a note, not an error.
+func TestGetDraftReportLateHitsDefaultRound(t *testing.T) {
+	cs := connectFixture(t)
+	res := callDraftReport(t, cs, map[string]any{"report": "late_hits"})
+	if res.IsError {
+		t.Fatalf("IsError = true: %s", resultText(res))
+	}
+	got := decodeDraftReport(t, res)
+	if len(got.LateHits) != 0 || got.Total != 0 {
+		t.Errorf("late_hits = %q (total %d), want none", lateHitKeys(got), got.Total)
+	}
+	if got.Filters.AfterRound == nil || *got.Filters.AfterRound != 8 {
+		t.Errorf("filters.after_round = %s, want the default 8", intOrNil(got.Filters.AfterRound))
+	}
+	if !strings.Contains(got.Note, "after_round") {
+		t.Errorf("note = %q, want it to suggest a lower after_round", got.Note)
+	}
+}
+
+func TestGetDraftReportInvalidInput(t *testing.T) {
+	cs := connectFixture(t)
+	tests := []struct {
+		name     string
+		args     map[string]any
+		wantText []string
+	}{
+		{"missing report", map[string]any{}, []string{"report", "most_drafted", "late_hits"}},
+		{"unknown report", map[string]any{"report": "nope"}, []string{"nope", "most_drafted", "late_hits"}},
+		{"after_round 0", map[string]any{"report": "late_hits", "after_round": 0}, []string{"after_round"}},
+		{"hit_rank 0", map[string]any{"report": "late_hits", "hit_rank": 0}, []string{"hit_rank"}},
+		{"seasons reversed", map[string]any{"report": "most_drafted", "season_from": 2026, "season_to": 2025}, []string{"season_from", "season_to"}},
+		{"unknown position", map[string]any{"report": "most_drafted", "position": "XX"}, []string{"XX", "QB", "DEF"}},
+		{"limit 0", map[string]any{"report": "most_drafted", "limit": 0}, []string{"limit", "100"}},
+		{"limit 101", map[string]any{"report": "most_drafted", "limit": 101}, []string{"limit", "100"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := callDraftReport(t, cs, tt.args)
+			if !res.IsError {
+				t.Fatalf("IsError = false, want true")
+			}
+			text := resultText(res)
+			for _, w := range tt.wantText {
+				if !strings.Contains(text, w) {
+					t.Errorf("error text %q does not mention %q", text, w)
+				}
+			}
+		})
+	}
+}
+
+func TestGetDraftReportListed(t *testing.T) {
+	cs := connectFixture(t)
+	tool := listedTool(t, cs, "get_draft_report")
+	for _, w := range []string{"any league roster", "unrostered", "after_round", "hit_rank", "Example:"} {
+		if !strings.Contains(strings.ToLower(tool.Description), strings.ToLower(w)) {
+			t.Errorf("description does not mention %q", w)
+		}
+	}
+}
