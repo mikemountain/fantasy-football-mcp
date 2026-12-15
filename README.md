@@ -80,6 +80,7 @@ can act on.
 | `query_game_splits` | A manager's record and average PF/PA under filters, plus the matching games | `manager` (required); `season_from`, `season_to`, `scope` (regular\|playoffs\|all, default regular), `week`, `after_result` (W\|L, previous game in the same season), `max_margin`, `opponent` | "What's Michael's record in the game after a loss?" |
 | `get_head_to_head` | Who does best against a manager, or one pairing's record and every game | `manager` (required); `opponent`; `scope` (default regular). No opponent → one row per opponent, best for the opponent first | "Who does best against Michael?" |
 | `get_leaderboard` | Who is best or worst at something across the league | `metric` (required): `ppg`, `best_season_pf`, `win_pct`, `luck`, `points_left_on_table`, `bottom_half_finishes`, `close_game_win_pct`; `season_from`, `season_to`, `limit` (default 10, max 100), `close_margin` (default 5.0) | "Who scores the most points per game?" |
+| `get_constitution` | What the written league rules say (keepers, dues, deadlines, trades). The same text as `league://constitution`, for clients that can't read resources. Only present when the file exists | `section` (optional): part of a heading, ignoring case; returns that heading and everything under it. Omitted → the whole constitution. No match → error listing the headings | "How many times can a player be kept?" |
 
 ### Resources
 

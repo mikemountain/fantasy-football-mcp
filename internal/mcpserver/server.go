@@ -66,9 +66,10 @@ func New(deps Deps) *mcp.Server {
 	registerGetLeaderboard(s, deps.Repo, timeout)
 	registerSeasonsResource(s, deps.Repo, timeout)
 	registerRivalryReportPrompt(s)
-	// The constitution is optional: without the file, its resource and prompt are absent.
+	// The constitution is optional: without the file, its resource, tool and prompt are absent.
 	if constitutionAvailable(deps.ConstitutionPath) {
 		registerConstitutionResource(s, deps.ConstitutionPath)
+		registerGetConstitution(s, deps.ConstitutionPath)
 		registerRulesQuestionPrompt(s, deps.ConstitutionPath)
 	}
 	return s
