@@ -328,7 +328,10 @@ func TestGetDraftReportInvalidInput(t *testing.T) {
 		args     map[string]any
 		wantText []string
 	}{
-		{"missing report", map[string]any{}, []string{"report", "most_drafted", "late_hits"}},
+		// The SDK rejects a missing required input before the handler runs, so only
+		// the field is named; a blank report reaches the handler, which lists the reports.
+		{"missing report", map[string]any{}, []string{"report"}},
+		{"blank report", map[string]any{"report": " "}, []string{"report", "most_drafted", "late_hits"}},
 		{"unknown report", map[string]any{"report": "nope"}, []string{"nope", "most_drafted", "late_hits"}},
 		{"after_round 0", map[string]any{"report": "late_hits", "after_round": 0}, []string{"after_round"}},
 		{"hit_rank 0", map[string]any{"report": "late_hits", "hit_rank": 0}, []string{"hit_rank"}},

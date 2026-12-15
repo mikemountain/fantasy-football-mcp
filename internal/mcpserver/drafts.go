@@ -2,9 +2,13 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"ffmcp/internal/analytics"
+	"ffmcp/internal/stats"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -88,10 +92,169 @@ type getDraftReportOutput struct {
 	Note        string             `json:"note,omitempty"`
 }
 
-// registerGetDraftReport registers get_draft_report. Not implemented yet ([red]).
+const (
+	defaultDraftLimit      = 10
+	maxDraftLimit          = 100
+	defaultDraftAfterRound = 8
+)
+
+// draftReports are the valid values of report, in the order the description lists them.
+var draftReports = []string{"most_drafted", "late_hits"}
+
+// draftPositions are the positions a pick can be filtered to.
+var draftPositions = []string{"QB", "RB", "WR", "TE", "K", "DEF"}
+
 func registerGetDraftReport(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_draft_report", Description: getDraftReportDescription},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getDraftReportInput) (*mcp.CallToolResult, getDraftReportOutput, error) {
-			return nil, getDraftReportOutput{Report: in.Report}, nil
+			report, filters, errRes := draftFiltersFromInput(in)
+			if errRes != nil {
+				return errRes, getDraftReportOutput{}, nil
+			}
+
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			values, err := repo.ListDraftPickValues(ctx)
+			if err != nil {
+				return nil, getDraftReportOutput{}, fmt.Errorf("get_draft_report: %w", err)
+			}
+			picks := selectDraftPicks(values, filters)
+
+			out := getDraftReportOutput{Report: report, Filters: filters}
+			switch report {
+			case "most_drafted":
+				players := stats.MostDrafted(picks)
+				rows := make([]mostDraftedRow, 0, len(players))
+				for _, p := range players {
+					rows = append(rows, mostDraftedRow{
+						PlayerID: p.PlayerID, Player: p.Player, Position: p.Position,
+						Managers: p.Managers, Times: p.Times, Seasons: p.Seasons, DraftedBy: p.DraftedBy,
+					})
+				}
+				out.Total = len(rows)
+				out.MostDrafted, out.Truncated = capList(rows, filters.Limit)
+				if out.Total == 0 {
+					out.Note = "no draft picks match these filters; check season_from/season_to and position"
+				}
+			case "late_hits":
+				opts := stats.LateHitOptions{AfterRound: *filters.AfterRound}
+				if filters.HitRank != nil {
+					opts.HitRank = *filters.HitRank
+				}
+				managers := stats.LateHits(picks, opts)
+				rows := make([]lateHitsRow, 0, len(managers))
+				for _, m := range managers {
+					row := lateHitsRow{
+						ManagerID: m.ManagerID, Manager: m.Name,
+						LatePicks: m.LatePicks, Hits: m.Hits, HitRate: round(m.HitRate, 3),
+						HitList: make([]draftHitRow, 0, len(m.HitPicks)),
+					}
+					for _, h := range m.HitPicks {
+						row.HitList = append(row.HitList, draftHitRow{
+							Season: h.Season, Round: h.Round, PickNo: h.PickNo,
+							PlayerID: h.PlayerID, Player: h.Player, Position: h.Position,
+							Points: round(h.Points, 2), FinishRank: h.FinishRank,
+						})
+					}
+					rows = append(rows, row)
+				}
+				out.Total = len(rows)
+				out.LateHits, out.Truncated = capList(rows, filters.Limit)
+				if out.Total == 0 {
+					out.Note = noLateHitsNote(picks, *filters.AfterRound)
+				}
+			}
+			if out.Truncated {
+				out.Note = fmt.Sprintf("showing the first %d of %d rows; raise limit (max %d) to see more",
+					filters.Limit, out.Total, maxDraftLimit)
+			}
+			return nil, out, nil
 		})
+}
+
+// draftFiltersFromInput validates the input and fills in defaults.
+func draftFiltersFromInput(in getDraftReportInput) (string, draftReportFilters, *mcp.CallToolResult) {
+	f := draftReportFilters{
+		SeasonFrom: in.SeasonFrom, SeasonTo: in.SeasonTo,
+		IncludeKeepers: in.IncludeKeepers, Limit: defaultDraftLimit,
+	}
+	reports := strings.Join(draftReports, ", ")
+	report := strings.ToLower(strings.TrimSpace(in.Report))
+	if report == "" {
+		return "", f, toolError("report is required: use one of " + reports)
+	}
+	if !slices.Contains(draftReports, report) {
+		return "", f, toolError(fmt.Sprintf("report %q is not valid: use one of %s", in.Report, reports))
+	}
+
+	if in.Limit != nil {
+		if *in.Limit < 1 || *in.Limit > maxDraftLimit {
+			return "", f, toolError(fmt.Sprintf("limit must be between 1 and %d, got %d; omit it for the default of %d",
+				maxDraftLimit, *in.Limit, defaultDraftLimit))
+		}
+		f.Limit = *in.Limit
+	}
+	if in.SeasonFrom != nil && in.SeasonTo != nil && *in.SeasonFrom > *in.SeasonTo {
+		return "", f, toolError(fmt.Sprintf("season_from (%d) is after season_to (%d): swap them or omit one",
+			*in.SeasonFrom, *in.SeasonTo))
+	}
+	if pos := strings.TrimSpace(in.Position); pos != "" {
+		f.Position = strings.ToUpper(pos)
+		if !slices.Contains(draftPositions, f.Position) {
+			return "", f, toolError(fmt.Sprintf("position %q is not valid: use one of %s, or omit it for every position",
+				in.Position, strings.Join(draftPositions, ", ")))
+		}
+	}
+	if in.AfterRound != nil && *in.AfterRound < 1 {
+		return "", f, toolError(fmt.Sprintf("after_round must be 1 or more, got %d; omit it for the default of %d",
+			*in.AfterRound, defaultDraftAfterRound))
+	}
+	if in.HitRank != nil && *in.HitRank < 1 {
+		return "", f, toolError(fmt.Sprintf("hit_rank must be 1 or more, got %d; omit it to use the number of teams in each draft",
+			*in.HitRank))
+	}
+	if report == "late_hits" {
+		afterRound := defaultDraftAfterRound
+		if in.AfterRound != nil {
+			afterRound = *in.AfterRound
+		}
+		f.AfterRound = &afterRound
+		f.HitRank = in.HitRank
+	}
+	return report, f, nil
+}
+
+// selectDraftPicks keeps the picks inside the filters' seasons and position,
+// leaving keepers out unless they were asked for.
+func selectDraftPicks(values []analytics.DraftPickValue, f draftReportFilters) []stats.DraftPick {
+	picks := make([]stats.DraftPick, 0, len(values))
+	for _, v := range values {
+		switch {
+		case v.IsKeeper && !f.IncludeKeepers,
+			f.SeasonFrom != nil && v.Season < *f.SeasonFrom,
+			f.SeasonTo != nil && v.Season > *f.SeasonTo,
+			f.Position != "" && !strings.EqualFold(v.Position, f.Position):
+			continue
+		}
+		picks = append(picks, stats.DraftPick{
+			Season: v.Season, Teams: v.Teams, Round: v.Round, PickNo: v.PickNo,
+			ManagerID: v.ManagerID, Manager: v.ManagerName,
+			PlayerID: v.PlayerID, Player: v.PlayerName, Position: v.Position,
+			IsKeeper: v.IsKeeper, Points: v.Points,
+		})
+	}
+	return picks
+}
+
+// noLateHitsNote explains an empty late_hits report.
+func noLateHitsNote(picks []stats.DraftPick, afterRound int) string {
+	if len(picks) == 0 {
+		return "no draft picks match these filters; check season_from/season_to and position"
+	}
+	maxRound := 0
+	for _, p := range picks {
+		maxRound = max(maxRound, p.Round)
+	}
+	return fmt.Sprintf("no picks after round %d match these filters (the drafts go to round %d); lower after_round",
+		afterRound, maxRound)
 }

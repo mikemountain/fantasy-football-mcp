@@ -280,6 +280,50 @@ const (
 		ORDER BY dp.pick_no ASC
 	`
 
+	// Draft pick values (draft_values.go): every main-league pick with the player's
+	// regular-season points that season on any roster in the league.
+	selectDraftPickValuesSQL = `
+		WITH player_points AS (
+			SELECT
+				twp.league_id,
+				twp.player_id,
+				ROUND(COALESCE(SUM(twp.points), 0), 2) AS points,
+				COUNT(DISTINCT twp.week) AS weeks
+			FROM team_week_players twp
+			JOIN team_weeks tw
+				ON tw.league_id = twp.league_id
+			   AND tw.week = twp.week
+			   AND tw.roster_id = twp.roster_id
+			WHERE tw.game_type = 'regular'
+			  AND tw.result != 'PENDING'
+			GROUP BY twp.league_id, twp.player_id
+		)
+		SELECT
+			dp.league_id,
+			l.season,
+			d.teams,
+			dp.round,
+			dp.pick_no,
+			COALESCE(dp.manager_id, ''),
+			COALESCE(m.canonical_name, ''),
+			dp.player_id,
+			COALESCE(p.full_name, dp.player_name_snapshot, dp.player_id),
+			COALESCE(dp.position_snapshot, p.position, ''),
+			dp.is_keeper,
+			COALESCE(pp.points, 0),
+			COALESCE(pp.weeks, 0)
+		FROM draft_picks dp
+		JOIN drafts d ON d.draft_id = dp.draft_id
+		JOIN leagues l ON l.league_id = dp.league_id
+		LEFT JOIN managers m ON m.manager_id = dp.manager_id
+		LEFT JOIN players p ON p.player_id = dp.player_id
+		LEFT JOIN player_points pp
+			ON pp.league_id = dp.league_id
+		   AND pp.player_id = dp.player_id
+		WHERE l.is_supplemental = 0
+		ORDER BY l.season ASC, dp.draft_id ASC, dp.pick_no ASC
+	`
+
 	selectKeeperHistorySQL = `
 		SELECT
 			league_id,

@@ -1,5 +1,10 @@
 package stats
 
+import (
+	"cmp"
+	"slices"
+)
+
 // DraftPick is one draft pick with the value it produced: the player's
 // regular-season points that season on any roster in the league.
 type DraftPick struct {
@@ -26,9 +31,40 @@ type RankedPick struct {
 
 // RankDraftPicks ranks every pick within its season and position, by draft
 // order and by points. Ties in points go to the earlier pick. The result is in
-// season and pick order. Not implemented yet ([red]).
+// season and pick order.
 func RankDraftPicks(picks []DraftPick) []RankedPick {
-	return nil
+	if len(picks) == 0 {
+		return nil
+	}
+	ranked := make([]RankedPick, len(picks))
+	for i, p := range picks {
+		ranked[i] = RankedPick{DraftPick: p}
+	}
+	slices.SortStableFunc(ranked, func(a, b RankedPick) int {
+		return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.PickNo, b.PickNo))
+	})
+
+	type group struct {
+		season   int
+		position string
+	}
+	groups := map[group][]int{} // indexes into ranked, in pick order
+	for i, r := range ranked {
+		g := group{r.Season, r.Position}
+		groups[g] = append(groups[g], i)
+		ranked[i].DraftRank = len(groups[g])
+	}
+	for _, idx := range groups {
+		byPoints := slices.Clone(idx)
+		slices.SortStableFunc(byPoints, func(a, b int) int {
+			// More points first; equal points keep pick order (the stable sort).
+			return cmp.Compare(ranked[b].Points, ranked[a].Points)
+		})
+		for rank, i := range byPoints {
+			ranked[i].FinishRank = rank + 1
+		}
+	}
+	return ranked
 }
 
 // DraftedPlayer is how often one player was drafted.
@@ -43,9 +79,43 @@ type DraftedPlayer struct {
 }
 
 // MostDrafted counts picks per player: distinct managers first, then times
-// drafted, then name. Not implemented yet ([red]).
+// drafted, then name.
 func MostDrafted(picks []DraftPick) []DraftedPlayer {
-	return nil
+	if len(picks) == 0 {
+		return nil
+	}
+	ordered := slices.Clone(picks)
+	slices.SortStableFunc(ordered, func(a, b DraftPick) int {
+		return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.PickNo, b.PickNo))
+	})
+
+	var out []DraftedPlayer
+	index := map[string]int{}                // player id -> position in out
+	managers := map[string]map[string]bool{} // player id -> manager ids
+	for _, p := range ordered {
+		i, ok := index[p.PlayerID]
+		if !ok {
+			i = len(out)
+			index[p.PlayerID] = i
+			managers[p.PlayerID] = map[string]bool{}
+			out = append(out, DraftedPlayer{PlayerID: p.PlayerID, Player: p.Player, Position: p.Position})
+		}
+		d := &out[i]
+		d.Times++
+		d.Seasons = append(d.Seasons, p.Season)
+		d.DraftedBy = append(d.DraftedBy, p.Manager)
+		managers[p.PlayerID][p.ManagerID] = true
+		d.Managers = len(managers[p.PlayerID])
+	}
+	slices.SortStableFunc(out, func(a, b DraftedPlayer) int {
+		return cmp.Or(
+			cmp.Compare(b.Managers, a.Managers),
+			cmp.Compare(b.Times, a.Times),
+			cmp.Compare(a.Player, b.Player),
+			cmp.Compare(a.PlayerID, b.PlayerID),
+		)
+	})
+	return out
 }
 
 // LateHitOptions configures LateHits.
@@ -68,7 +138,41 @@ type ManagerLateHits struct {
 // in rounds after AfterRound and how many finished in the top HitRank at their
 // position. A pick with no points is never a hit, whatever its rank. Managers
 // with no late picks are left out. Sorted by hits, then hit
-// rate, then name. Not implemented yet ([red]).
+// rate, then name.
 func LateHits(picks []DraftPick, opts LateHitOptions) []ManagerLateHits {
-	return nil
+	var out []ManagerLateHits
+	index := map[string]int{} // manager id -> position in out
+	for _, r := range RankDraftPicks(picks) {
+		if r.Round <= opts.AfterRound {
+			continue
+		}
+		i, ok := index[r.ManagerID]
+		if !ok {
+			i = len(out)
+			index[r.ManagerID] = i
+			out = append(out, ManagerLateHits{ManagerID: r.ManagerID, Name: r.Manager})
+		}
+		m := &out[i]
+		m.LatePicks++
+		hitRank := opts.HitRank
+		if hitRank <= 0 {
+			hitRank = r.Teams
+		}
+		if r.Points > 0 && r.FinishRank <= hitRank {
+			m.Hits++
+			m.HitPicks = append(m.HitPicks, r)
+		}
+	}
+	for i := range out {
+		out[i].HitRate = float64(out[i].Hits) / float64(out[i].LatePicks)
+	}
+	slices.SortStableFunc(out, func(a, b ManagerLateHits) int {
+		return cmp.Or(
+			cmp.Compare(b.Hits, a.Hits),
+			cmp.Compare(b.HitRate, a.HitRate),
+			cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.ManagerID, b.ManagerID),
+		)
+	})
+	return out
 }
