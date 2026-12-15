@@ -65,6 +65,7 @@ func New(deps Deps) *mcp.Server {
 	registerGetHeadToHead(s, deps.Repo, timeout)
 	registerGetLeaderboard(s, deps.Repo, timeout)
 	registerGetKeeperHistory(s, deps.Repo, timeout)
+	registerGetWaiverActivity(s, deps.Repo, timeout)
 	registerSeasonsResource(s, deps.Repo, timeout)
 	registerRivalryReportPrompt(s)
 	// The constitution is optional: without the file, its resource, tool and prompt are absent.

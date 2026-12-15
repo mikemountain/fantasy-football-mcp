@@ -198,6 +198,7 @@ func TestHandlersHonourQueryTimeout(t *testing.T) {
 		{"get_head_to_head", map[string]any{"manager": "Michael"}},
 		{"get_leaderboard", map[string]any{"metric": "ppg"}},
 		{"get_keeper_history", map[string]any{}},
+		{"get_waiver_activity", map[string]any{}},
 	}
 	for _, tt := range tools {
 		t.Run(tt.name, func(t *testing.T) {
@@ -236,11 +237,12 @@ func TestDefaultQueryTimeout(t *testing.T) {
 // invalidInput holds one bad call per registered tool. A tool added without an
 // entry here fails TestEveryToolIsHardened.
 var invalidInput = map[string]map[string]any{
-	"resolve_manager":    {"name": ""},
-	"query_game_splits":  {"manager": "Michael", "week": 0},
-	"get_head_to_head":   {"manager": "Michael", "scope": "x"},
-	"get_leaderboard":    {"metric": "nope"},
-	"get_keeper_history": {"manager": "Zed"},
+	"resolve_manager":     {"name": ""},
+	"query_game_splits":   {"manager": "Michael", "week": 0},
+	"get_head_to_head":    {"manager": "Michael", "scope": "x"},
+	"get_leaderboard":     {"metric": "nope"},
+	"get_keeper_history":  {"manager": "Zed"},
+	"get_waiver_activity": {"season": 1999},
 }
 
 // Ticket 9 acceptance: every registered tool has an example question, names its
