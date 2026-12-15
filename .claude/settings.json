@@ -5,8 +5,6 @@
       "Bash(go test *)",
       "Bash(go build *)",
       "Bash(go vet *)",
-      "Bash(make test)",
-      "Bash(make lint)",
       "Bash(git status)",
       "Bash(git diff *)"
     ],
