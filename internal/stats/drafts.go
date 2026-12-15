@@ -196,10 +196,62 @@ type ManagerPositionValue struct {
 	Avg       float64 // Total / Picks
 }
 
-// PositionValue sums each manager's deltas per position across seasons.
-// Not implemented yet ([red]).
+// PositionValue ranks all picks (RankDraftPicks), gives each the points of the
+// pick that finished at its draft rank as its expected points, and sums each
+// manager's deltas per position across seasons. Deltas sum to 0 within a
+// season and position. Sorted by position, then average delta (high to low),
+// then name.
 func PositionValue(picks []DraftPick) []ManagerPositionValue {
-	return nil
+	ranked := RankDraftPicks(picks)
+	if len(ranked) == 0 {
+		return nil
+	}
+
+	type group struct {
+		season   int
+		position string
+	}
+	// byFinish[g][k-1] = points of the k-th best finisher in g.
+	size := map[group]int{}
+	for _, r := range ranked {
+		size[group{r.Season, r.Position}]++
+	}
+	byFinish := map[group][]float64{}
+	for _, r := range ranked {
+		g := group{r.Season, r.Position}
+		if byFinish[g] == nil {
+			byFinish[g] = make([]float64, size[g])
+		}
+		byFinish[g][r.FinishRank-1] = r.Points
+	}
+
+	type key struct{ position, managerID string }
+	var out []ManagerPositionValue
+	index := map[key]int{} // position and manager -> position in out
+	for _, r := range ranked {
+		k := key{r.Position, r.ManagerID}
+		i, ok := index[k]
+		if !ok {
+			i = len(out)
+			index[k] = i
+			out = append(out, ManagerPositionValue{Position: r.Position, ManagerID: r.ManagerID, Name: r.Manager})
+		}
+		expected := byFinish[group{r.Season, r.Position}][r.DraftRank-1]
+		out[i].Picks++
+		out[i].Total += r.Points - expected
+	}
+	for i := range out {
+		out[i].Avg = out[i].Total / float64(out[i].Picks)
+	}
+	slices.SortStableFunc(out, func(a, b ManagerPositionValue) int {
+		return cmp.Or(
+			cmp.Compare(a.Position, b.Position),
+			cmp.Compare(b.Avg, a.Avg),
+			cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.ManagerID, b.ManagerID),
+		)
+	})
+	return out
 }
 
 // DraftMiss is a pick outscored by a same-position player drafted later that season.
@@ -221,8 +273,72 @@ type ManagerMisses struct {
 	Biggest       *DraftMiss // nil when the manager has no misses
 }
 
-// Misses counts each manager's picks that a later same-position pick outscored.
-// Not implemented yet ([red]).
+// Misses counts each manager's picks that a same-position player drafted later
+// that season outscored. Regret is the best such player's points minus the
+// pick's (equal points is not a miss). A manager's biggest miss is the one with
+// the most regret; on a tie, the earlier pick. Managers with no misses are kept.
+// Sorted by regret per pick (high to low), then name.
 func Misses(picks []DraftPick) []ManagerMisses {
-	return nil
+	if len(picks) == 0 {
+		return nil
+	}
+	ordered := slices.Clone(picks)
+	slices.SortStableFunc(ordered, func(a, b DraftPick) int {
+		return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.PickNo, b.PickNo))
+	})
+
+	// better[i] is the highest scorer drafted after ordered[i] at its position that
+	// season (the earliest of equal scorers), or -1. Walk backwards keeping the best.
+	type group struct {
+		season   int
+		position string
+	}
+	better := make([]int, len(ordered))
+	best := map[group]int{}
+	for i := len(ordered) - 1; i >= 0; i-- {
+		g := group{ordered[i].Season, ordered[i].Position}
+		b, ok := best[g]
+		if !ok {
+			b = -1
+		}
+		better[i] = b
+		if b < 0 || ordered[i].Points >= ordered[b].Points {
+			best[g] = i
+		}
+	}
+
+	var out []ManagerMisses
+	index := map[string]int{} // manager id -> position in out
+	for i, p := range ordered {
+		m, ok := index[p.ManagerID]
+		if !ok {
+			m = len(out)
+			index[p.ManagerID] = m
+			out = append(out, ManagerMisses{ManagerID: p.ManagerID, Name: p.Manager})
+		}
+		row := &out[m]
+		row.Picks++
+		b := better[i]
+		if b < 0 || ordered[b].Points <= p.Points {
+			continue
+		}
+		miss := DraftMiss{Pick: p, Better: ordered[b], Regret: ordered[b].Points - p.Points}
+		row.Misses++
+		row.TotalRegret += miss.Regret
+		if row.Biggest == nil || miss.Regret > row.Biggest.Regret {
+			row.Biggest = &miss
+		}
+	}
+	for i := range out {
+		out[i].MissRate = float64(out[i].Misses) / float64(out[i].Picks)
+		out[i].RegretPerPick = out[i].TotalRegret / float64(out[i].Picks)
+	}
+	slices.SortStableFunc(out, func(a, b ManagerMisses) int {
+		return cmp.Or(
+			cmp.Compare(b.RegretPerPick, a.RegretPerPick),
+			cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.ManagerID, b.ManagerID),
+		)
+	})
+	return out
 }

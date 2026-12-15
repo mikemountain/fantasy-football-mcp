@@ -14,7 +14,8 @@ import (
 )
 
 const getDraftReportDescription = `Answers draft questions across the league's drafts: "which player has been drafted by the most
-managers?" and "who has the most hits after round 8?".
+managers?", "who has the most hits after round 8?", "who gets the most out of their RB picks?" and "who
+has the most draft regret?".
 A pick's value is the player's regular-season points that season on ANY league roster, so a pick is judged
 on the player, not on later trades or drops. Weeks a player spent unrostered are not in the data, so his
 points are missing for those weeks. Ranks compare drafted players only.
@@ -28,14 +29,24 @@ Reports:
   RB/WR and top 12 QB/TE in a 12-team league with 2 RB and 2 WR slots. A player who scored no points is
   never a hit. K and DEF are left out by default (few are drafted, so nearly all would be hits); name one
   in position to include it.
+- position_value: one row per position and manager with picks, total_delta and avg_delta. The k-th player
+  drafted at a position in a season is expected to score what the k-th best finisher among that season's
+  drafted players at the position scored; delta = actual - expected, so deltas sum to 0 per season and
+  position. Sorted by position, then avg_delta high to low, then name. The full league has many rows: set
+  position or raise limit.
+- misses: one row per manager with picks, misses (picks outscored by a same-position player drafted later
+  that season), miss_rate, total_regret (for each miss, the best such player's points minus the pick's),
+  regret_per_pick and the biggest miss; most regret per pick first, then name.
 season_from/season_to are inclusive (default every season). position (QB, RB, WR, TE, K, DEF) limits the
 picks counted. Keepers are left out unless include_keepers is true (default false). limit defaults to 10
 (max 100); truncated and total say when rows were cut. Main league only: the 2020 supplemental league is
 excluded.
-Example: "Which manager has the most hits after round 8?" -> get_draft_report(report: "late_hits", after_round: 8).`
+Example: "Which manager has the most hits after round 8?" -> get_draft_report(report: "late_hits", after_round: 8).
+Example: "Who drafts RBs best for value?" -> get_draft_report(report: "position_value", position: "RB").
+Example: "Who has the most draft regret?" -> get_draft_report(report: "misses").`
 
 type getDraftReportInput struct {
-	Report         string `json:"report" jsonschema:"one of most_drafted, late_hits"`
+	Report         string `json:"report" jsonschema:"one of most_drafted, late_hits, position_value, misses"`
 	SeasonFrom     *int   `json:"season_from,omitempty" jsonschema:"first season to include, e.g. 2021"`
 	SeasonTo       *int   `json:"season_to,omitempty" jsonschema:"last season to include"`
 	Position       string `json:"position,omitempty" jsonschema:"only picks at this position: QB, RB, WR, TE, K or DEF"`
@@ -121,16 +132,15 @@ type missesRow struct {
 }
 
 type getDraftReportOutput struct {
-	Report      string             `json:"report"`
-	Filters     draftReportFilters `json:"filters" jsonschema:"the filters applied, defaults included"`
-	MostDrafted []mostDraftedRow   `json:"most_drafted,omitempty" jsonschema:"report most_drafted"`
-	LateHits    []lateHitsRow      `json:"late_hits,omitempty" jsonschema:"report late_hits"`
-	// PositionValue and Misses are not filled in yet ([red]).
+	Report        string             `json:"report"`
+	Filters       draftReportFilters `json:"filters" jsonschema:"the filters applied, defaults included"`
+	MostDrafted   []mostDraftedRow   `json:"most_drafted,omitempty" jsonschema:"report most_drafted"`
+	LateHits      []lateHitsRow      `json:"late_hits,omitempty" jsonschema:"report late_hits"`
 	PositionValue []positionValueRow `json:"position_value,omitempty" jsonschema:"report position_value"`
 	Misses        []missesRow        `json:"misses,omitempty" jsonschema:"report misses"`
-	Total       int                `json:"total" jsonschema:"rows before limit"`
-	Truncated   bool               `json:"truncated" jsonschema:"true when rows were cut to limit"`
-	Note        string             `json:"note,omitempty"`
+	Total         int                `json:"total" jsonschema:"rows before limit"`
+	Truncated     bool               `json:"truncated" jsonschema:"true when rows were cut to limit"`
+	Note          string             `json:"note,omitempty"`
 }
 
 const (
@@ -149,6 +159,19 @@ var draftPositions = []string{"QB", "RB", "WR", "TE", "K", "DEF"}
 // about 11 kickers and 5 defenses are drafted a season, so nearly every late one
 // finishes inside the starter line.
 var lateHitsExcludedPositions = []string{"K", "DEF"}
+
+// noDraftPicksNote explains a report with no rows because no pick matched.
+const noDraftPicksNote = "no draft picks match these filters; check season_from/season_to and position"
+
+// roundSigned rounds like round but never returns -0, which a sum of deltas
+// that cancel out can produce and JSON would show as "-0".
+func roundSigned(v float64, places int) float64 {
+	r := round(v, places)
+	if r == 0 {
+		return 0
+	}
+	return r
+}
 
 func registerGetDraftReport(s *mcp.Server, repo *analytics.Repository, timeout time.Duration) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_draft_report", Description: getDraftReportDescription},
@@ -179,9 +202,38 @@ func registerGetDraftReport(s *mcp.Server, repo *analytics.Repository, timeout t
 				}
 				out.Total = len(rows)
 				out.MostDrafted, out.Truncated = capList(rows, filters.Limit)
-				if out.Total == 0 {
-					out.Note = "no draft picks match these filters; check season_from/season_to and position"
+			case "position_value":
+				values := stats.PositionValue(picks)
+				rows := make([]positionValueRow, 0, len(values))
+				for _, v := range values {
+					rows = append(rows, positionValueRow{
+						Position: v.Position, ManagerID: v.ManagerID, Manager: v.Name, Picks: v.Picks,
+						TotalDelta: roundSigned(v.Total, 2), AvgDelta: roundSigned(v.Avg, 2),
+					})
 				}
+				out.Total = len(rows)
+				out.PositionValue, out.Truncated = capList(rows, filters.Limit)
+			case "misses":
+				managers := stats.Misses(picks)
+				rows := make([]missesRow, 0, len(managers))
+				for _, m := range managers {
+					row := missesRow{
+						ManagerID: m.ManagerID, Manager: m.Name, Picks: m.Picks, Misses: m.Misses,
+						MissRate: round(m.MissRate, 3), TotalRegret: round(m.TotalRegret, 2),
+						RegretPerPick: round(m.RegretPerPick, 2),
+					}
+					if b := m.Biggest; b != nil {
+						row.BiggestMiss = &draftMissRow{
+							Season: b.Pick.Season, Round: b.Pick.Round, PickNo: b.Pick.PickNo,
+							Player: b.Pick.Player, Position: b.Pick.Position, Points: round(b.Pick.Points, 2),
+							BetterPlayer: b.Better.Player, BetterPickNo: b.Better.PickNo,
+							BetterPoints: round(b.Better.Points, 2), Regret: round(b.Regret, 2),
+						}
+					}
+					rows = append(rows, row)
+				}
+				out.Total = len(rows)
+				out.Misses, out.Truncated = capList(rows, filters.Limit)
 			case "late_hits":
 				opts := stats.LateHitOptions{AfterRound: *filters.AfterRound}
 				if filters.HitRank != nil {
@@ -209,6 +261,9 @@ func registerGetDraftReport(s *mcp.Server, repo *analytics.Repository, timeout t
 				if out.Total == 0 {
 					out.Note = noLateHitsNote(picks, *filters.AfterRound)
 				}
+			}
+			if out.Total == 0 && out.Note == "" {
+				out.Note = noDraftPicksNote
 			}
 			if out.Truncated {
 				out.Note = fmt.Sprintf("showing the first %d of %d rows; raise limit (max %d) to see more",
@@ -299,7 +354,7 @@ func selectDraftPicks(values []analytics.DraftPickValue, f draftReportFilters) [
 // noLateHitsNote explains an empty late_hits report.
 func noLateHitsNote(picks []stats.DraftPick, afterRound int) string {
 	if len(picks) == 0 {
-		return "no draft picks match these filters; check season_from/season_to and position"
+		return noDraftPicksNote
 	}
 	maxRound := 0
 	for _, p := range picks {
