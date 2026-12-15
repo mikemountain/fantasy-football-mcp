@@ -50,6 +50,8 @@ type draftReportFilters struct {
 	AfterRound     *int   `json:"after_round,omitempty" jsonschema:"late_hits only"`
 	HitRank        *int   `json:"hit_rank,omitempty" jsonschema:"late_hits only; absent when it is the number of teams in each draft"`
 	Limit          int    `json:"limit"`
+	// ExcludedPositions lists positions left out by default (late_hits: K and DEF).
+	ExcludedPositions []string `json:"excluded_positions,omitempty" jsonschema:"positions left out by default; name one in position to include it"`
 }
 
 type mostDraftedRow struct {

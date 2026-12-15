@@ -52,12 +52,46 @@ func TestListDraftPickValues(t *testing.T) {
 		t.Errorf("ListDraftPickValues:\n got  %q\n want %q", keys, want)
 	}
 
+	// Fixture starting slots in both seasons: QB, RB, FLEX. FLEX counts for no
+	// position, so WR has none.
+	wantSlots := map[string]int{"QB": 1, "RB": 1, "WR": 0}
 	for _, v := range got {
 		if v.Teams != 4 {
 			t.Errorf("%s: Teams = %d, want 4", draftValueKey(v), v.Teams)
 		}
+		if v.StarterSlots != wantSlots[v.Position] {
+			t.Errorf("%s: StarterSlots = %d, want %d", draftValueKey(v), v.StarterSlots, wantSlots[v.Position])
+		}
 		if v.ManagerID == "" || v.PlayerID == "" || v.LeagueID == "" {
 			t.Errorf("%s: empty id (manager %q, player %q, league %q)", draftValueKey(v), v.ManagerID, v.PlayerID, v.LeagueID)
+		}
+	}
+}
+
+// Slots are counted per league: a test-only second RB slot in 2025 gives 2025
+// RBs 2 and leaves 2026 RBs at 1. Bench slots never count.
+func TestListDraftPickValuesStarterSlotsPerSeason(t *testing.T) {
+	db := testutil.OpenFixture(t)
+	if _, err := db.ExecContext(t.Context(),
+		`INSERT INTO league_roster_slots (league_id, slot_index, slot_type, is_starter) VALUES
+		    ('L2025', 4, 'RB', 1), ('L2025', 5, 'WR', 0)`); err != nil {
+		t.Fatalf("insert slots: %v", err)
+	}
+	repo, err := analytics.New(db, "")
+	if err != nil {
+		t.Fatalf("analytics.New: %v", err)
+	}
+	got, err := repo.ListDraftPickValues(t.Context())
+	if err != nil {
+		t.Fatalf("ListDraftPickValues: %v", err)
+	}
+	for _, v := range got {
+		want := map[string]int{"QB": 1, "RB": 1, "WR": 0}[v.Position]
+		if v.Season == 2025 && v.Position == "RB" {
+			want = 2
+		}
+		if v.StarterSlots != want {
+			t.Errorf("%s: StarterSlots = %d, want %d", draftValueKey(v), v.StarterSlots, want)
 		}
 	}
 }

@@ -18,6 +18,7 @@ type DraftPickValue struct {
 	PlayerName    string
 	Position      string
 	IsKeeper      bool
+	StarterSlots  int     // the league's starting slots for Position that season (FLEX and SUPER_FLEX not counted)
 	Points        float64 // regular-season points that season on any league roster (PENDING weeks excluded)
 	WeeksRostered int     // regular-season weeks counted in Points
 }

@@ -287,6 +287,53 @@ func TestLateHits(t *testing.T) {
 			},
 		},
 		{
+			// HitRank 0 is the weekly-starter line, teams (4) x max(slots, 1):
+			// RB has 2 slots -> top 8; QB has 1 -> top 4; WR has 0 (FLEX only) -> top 4.
+			// Rounds 1-2 (picks 1-8): Rb1..Rb8 score 100, 90, ..., 30.
+			// Round 3: Late Rb (35) is RB8 -> a hit only because RBs have 2 slots.
+			//          Deep Rb (10) is RB10 -> not a hit.
+			//          Late Qb is the only QB -> QB1, a hit.
+			//          Late Wr is the only WR -> WR1, a hit even with no WR slot.
+			name: "default hit rank is teams x starting slots",
+			picks: func() []stats.DraftPick {
+				var ps []stats.DraftPick
+				for i := 1; i <= 8; i++ {
+					p := pick(2025, i, "Michael", fmt.Sprintf("Rb%d", i), "RB", float64(110-10*i))
+					p.StarterSlots = 2
+					ps = append(ps, p)
+				}
+				lateRb := pick(2025, 9, "Dave", "Late Rb", "RB", 35)
+				lateRb.StarterSlots = 2
+				deepRb := pick(2025, 10, "Chris", "Deep Rb", "RB", 10)
+				deepRb.StarterSlots = 2
+				lateQb := pick(2025, 11, "Daniel", "Late Qb", "QB", 10)
+				lateQb.StarterSlots = 1
+				lateWr := pick(2025, 12, "Michael", "Late Wr", "WR", 5)
+				return append(ps, lateRb, deepRb, lateQb, lateWr)
+			}(),
+			opts: stats.LateHitOptions{AfterRound: 2},
+			want: []string{
+				"Daniel 1/1 1.000 [Late Qb QB1]",
+				"Dave 1/1 1.000 [Late Rb RB8]",
+				"Michael 1/1 1.000 [Late Wr WR1]",
+				"Chris 0/1 0.000 []",
+			},
+		},
+		{
+			// An explicit HitRank applies to every position, whatever its slots:
+			// Late is RB2, outside the top 1.
+			name: "explicit hit rank ignores slots",
+			picks: func() []stats.DraftPick {
+				a := pick(2025, 1, "Michael", "Early", "RB", 90)
+				a.StarterSlots = 2
+				b := pick(2025, 9, "Dave", "Late", "RB", 50)
+				b.StarterSlots = 2
+				return []stats.DraftPick{a, b}
+			}(),
+			opts: stats.LateHitOptions{AfterRound: 2, HitRank: 1},
+			want: []string{"Dave 0/1 0.000 []"},
+		},
+		{
 			// The only TE drafted is TE1 but never scored: no points is never a hit.
 			name: "a pick with no points is never a hit",
 			picks: []stats.DraftPick{

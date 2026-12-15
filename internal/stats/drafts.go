@@ -18,7 +18,10 @@ type DraftPick struct {
 	Player    string
 	Position  string
 	IsKeeper  bool
-	Points    float64
+	// StarterSlots is the league's starting slots for Position that season
+	// (FLEX and SUPER_FLEX not counted).
+	StarterSlots int
+	Points       float64
 }
 
 // RankedPick is a DraftPick with its place among the picks at the same
@@ -121,7 +124,9 @@ func MostDrafted(picks []DraftPick) []DraftedPlayer {
 // LateHitOptions configures LateHits.
 type LateHitOptions struct {
 	AfterRound int // late picks are in rounds after this one
-	HitRank    int // a hit finishes in the top HitRank at its position; 0 = teams in that draft
+	// HitRank: a hit finishes in the top HitRank at its position. 0 = the weekly
+	// starter line, Teams × max(StarterSlots, 1), for each pick.
+	HitRank int
 }
 
 // ManagerLateHits is one manager's late-round record.

@@ -2,11 +2,15 @@ package mcpserver_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"ffmcp/internal/mcpserver"
+	"ffmcp/internal/testutil"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -15,13 +19,14 @@ import (
 type draftReportResult struct {
 	Report  string `json:"report"`
 	Filters struct {
-		SeasonFrom     *int   `json:"season_from"`
-		SeasonTo       *int   `json:"season_to"`
-		Position       string `json:"position"`
-		IncludeKeepers bool   `json:"include_keepers"`
-		AfterRound     *int   `json:"after_round"`
-		HitRank        *int   `json:"hit_rank"`
-		Limit          int    `json:"limit"`
+		SeasonFrom        *int     `json:"season_from"`
+		SeasonTo          *int     `json:"season_to"`
+		Position          string   `json:"position"`
+		IncludeKeepers    bool     `json:"include_keepers"`
+		AfterRound        *int     `json:"after_round"`
+		HitRank           *int     `json:"hit_rank"`
+		Limit             int      `json:"limit"`
+		ExcludedPositions []string `json:"excluded_positions"`
 	} `json:"filters"`
 	MostDrafted []struct {
 		PlayerID  string   `json:"player_id"`
@@ -318,6 +323,68 @@ func TestGetDraftReportLateHitsDefaultRound(t *testing.T) {
 	}
 	if !strings.Contains(got.Note, "after_round") {
 		t.Errorf("note = %q, want it to suggest a lower after_round", got.Note)
+	}
+}
+
+// fixtureWithKicker is the fixture plus a test-only 2026 round-3 kicker: Chris
+// takes Kenny Kicker at pick 12, and he scores 9 for Chris in 2026 W1.
+// fixture.sql is unchanged.
+func fixtureWithKicker(t *testing.T) *sql.DB {
+	t.Helper()
+	db := testutil.OpenFixture(t)
+	for _, stmt := range []string{
+		`INSERT INTO players (player_id, full_name, first_name, last_name, position, nfl_team, status, active)
+		 VALUES ('p_kick', 'Kenny Kicker', 'Kenny', 'Kicker', 'K', 'TOR', 'Active', 1)`,
+		`INSERT INTO draft_picks (draft_id, pick_no, league_id, round, draft_slot, pick_in_round, roster_id,
+		                          picked_by_user_id, manager_id, player_id, is_keeper,
+		                          player_name_snapshot, position_snapshot, nfl_team_snapshot)
+		 VALUES ('D2026', 12, 'L2026', 3, 4, 4, 4, 'u_chris', 'mgr_chris', 'p_kick', 0, 'Kenny Kicker', 'K', 'TOR')`,
+		`INSERT INTO team_week_players (league_id, week, roster_id, player_id, points, is_starter)
+		 VALUES ('L2026', 1, 4, 'p_kick', 9.0, 1)`,
+	} {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("insert kicker: %v", err)
+		}
+	}
+	return db
+}
+
+// Kickers and defenses are drafted late by nearly everyone and few are drafted,
+// so late_hits leaves them out unless position names one. Other reports keep them.
+func TestGetDraftReportLateHitsKickersAndDefenses(t *testing.T) {
+	cs := connectDB(t, fixtureWithKicker(t), mcpserver.Deps{})
+
+	// 2026 round 3 holds Kyle Kept (keeper) and Kenny Kicker: nothing is left.
+	got := decodeDraftReport(t, callDraftReport(t, cs, map[string]any{
+		"report": "late_hits", "season_from": 2026, "after_round": 2,
+	}))
+	if keys := lateHitKeys(got); len(keys) != 0 {
+		t.Errorf("late_hits = %q, want none (the kicker is left out)", keys)
+	}
+	if !slices.Equal(got.Filters.ExcludedPositions, []string{"K", "DEF"}) {
+		t.Errorf("filters.excluded_positions = %v, want [K DEF]", got.Filters.ExcludedPositions)
+	}
+
+	// Asked for by position, the only drafted kicker is K1.
+	got = decodeDraftReport(t, callDraftReport(t, cs, map[string]any{
+		"report": "late_hits", "season_from": 2026, "after_round": 2, "position": "k",
+	}))
+	if keys, want := lateHitKeys(got), []string{"Chris 1/1 1.000 [Kenny Kicker K1 9.0 (2026 r3 p12)]"}; !slices.Equal(keys, want) {
+		t.Errorf("late_hits with position K:\n got  %q\n want %q", keys, want)
+	}
+	if len(got.Filters.ExcludedPositions) != 0 {
+		t.Errorf("filters.excluded_positions = %v, want none when position is given", got.Filters.ExcludedPositions)
+	}
+
+	// most_drafted is not about hits: the kicker stays.
+	got = decodeDraftReport(t, callDraftReport(t, cs, map[string]any{
+		"report": "most_drafted", "season_from": 2026,
+	}))
+	if keys := mostDraftedKeys(got); !slices.Contains(keys, "Kenny Kicker 1/1 [2026] [Chris]") {
+		t.Errorf("most_drafted = %q, want Kenny Kicker in it", keys)
+	}
+	if len(got.Filters.ExcludedPositions) != 0 {
+		t.Errorf("most_drafted filters.excluded_positions = %v, want none", got.Filters.ExcludedPositions)
 	}
 }
 
