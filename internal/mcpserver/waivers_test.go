@@ -24,6 +24,7 @@ type waiverResult struct {
 		BidsPlaced    int    `json:"bids_placed"`
 		WaiversWon    int    `json:"waivers_won"`
 		WaiversLost   int    `json:"waivers_lost"`
+		FailedOther   int    `json:"failed_other"`
 		FAABSpent     int    `json:"faab_spent"`
 		ContestedWins int    `json:"contested_wins"`
 		OverbidTotal  int    `json:"overbid_total"`
@@ -441,4 +442,135 @@ func TestGetWaiverActivityManagersFromRosters(t *testing.T) {
 			t.Errorf("total_managers = %d, want 4", got.TotalManagers)
 		}
 	})
+}
+
+// Bug 3 notes, as Sleeper writes them (see internal/stats/waivers_test.go).
+const (
+	noteRosterFull = "Unfortunately, your roster will have too many players after this transaction."
+	noteOverBudget = "You are over the budget for this transaction."
+)
+
+// fixtureWithFailedClaims is the fixture league plus two failed waiver claims with
+// Sleeper's failure notes. They exist only in this test's in-memory DB;
+// fixture.sql (whose notes are NULL) is unchanged.
+//
+//	tx_wade_dan:  2025 W2, Daniel $25 on Wade Waiver, failed: roster full
+//	tx_fred_mike: 2026 W3, Michael $3 on Fred Faab,  failed: over budget
+func fixtureWithFailedClaims(t *testing.T) *sql.DB {
+	t.Helper()
+	db := testutil.OpenFixture(t)
+	claims := []struct {
+		txID, league, user, manager, player, notes string
+		week, leg, roster, bid                     int
+	}{
+		{"tx_wade_dan", "L2025", "u_dan", "mgr_daniel", "p_wade", noteRosterFull, 2, 2, 3, 25},
+		{"tx_fred_mike", "L2026", "u_mike", "mgr_michael", "p_fred", noteOverBudget, 3, 3, 1, 3},
+	}
+	for _, c := range claims {
+		stmts := []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO transactions (transaction_id, league_id, week, leg, type, status,
+			                            creator_user_id, creator_manager_id, waiver_bid, created_at, notes)
+			  VALUES (?, ?, ?, ?, 'waiver', 'failed', ?, ?, ?, 1790000000000, ?)`,
+				[]any{c.txID, c.league, c.week, c.leg, c.user, c.manager, c.bid, c.notes}},
+			{`INSERT INTO transaction_rosters (transaction_id, roster_id, consented) VALUES (?, ?, 1)`,
+				[]any{c.txID, c.roster}},
+			{`INSERT INTO transaction_assets (transaction_id, asset_type, direction, roster_id, player_id)
+			  VALUES (?, 'player', 'add', ?, ?)`,
+				[]any{c.txID, c.roster, c.player}},
+		}
+		for _, s := range stmts {
+			if _, err := db.ExecContext(t.Context(), s.query, s.args...); err != nil {
+				t.Fatalf("insert %s: %v", c.txID, err)
+			}
+		}
+	}
+	return db
+}
+
+// waiverOtherRows renders managers as "id bids/won/lost/other".
+func waiverOtherRows(r waiverResult) []string {
+	keys := make([]string, 0, len(r.Managers))
+	for _, m := range r.Managers {
+		keys = append(keys, fmt.Sprintf("%s %d/%d/%d/%d", m.ManagerID, m.BidsPlaced, m.WaiversWon, m.WaiversLost, m.FailedOther))
+	}
+	return keys
+}
+
+// Bug 3: a claim that failed for a reason other than being outbid is failed_other,
+// not a waiver lost, and is never the runner-up.
+//
+// Daniel's $25 sits between Dave's winning 30 and Chris's outbid 22. Counted as
+// outbid it would be the runner-up (overbid 30 - 25 = 5); it failed on roster
+// size, so the runner-up stays Chris: overbid 30 - 22 = 8, bidders Dave, Chris,
+// Michael = 3 (wadeClaim, unchanged). Michael's $3 on Fred Faab failed over
+// budget, so Chris's claim stays uncontested (fredClaim, unchanged).
+//
+// Managers (bids/won/lost/other), sorted by bids, then spent, then name:
+//
+//	every season: Chris 2/1/1/0 (spent 5), Michael 2/0/1/1 (0), Dave 1/1/0/0 (30), Daniel 1/0/0/1
+//	2025:         Dave 1/1/0/0 (30), then Chris 1/0/1/0, Daniel 1/0/0/1, Michael 1/0/1/0 by name
+//	2026:         Chris 1/1/0/0 (5), Michael 1/0/0/1, then Daniel and Dave 0/0/0/0
+func TestGetWaiverActivityFailureReasons(t *testing.T) {
+	cs := connectDB(t, fixtureWithFailedClaims(t), mcpserver.Deps{})
+
+	tests := []struct {
+		name       string
+		args       map[string]any
+		wantOther  []string
+		wantClaims []string
+	}{
+		{
+			name: "every season",
+			args: map[string]any{},
+			wantOther: []string{
+				"mgr_chris 2/1/1/0", "mgr_michael 2/0/1/1", "mgr_dave 1/1/0/0", "mgr_daniel 1/0/0/1",
+			},
+			wantClaims: []string{wadeClaim, fredClaim},
+		},
+		{
+			name: "season 2025",
+			args: map[string]any{"season": 2025},
+			wantOther: []string{
+				"mgr_dave 1/1/0/0", "mgr_chris 1/0/1/0", "mgr_daniel 1/0/0/1", "mgr_michael 1/0/1/0",
+			},
+			wantClaims: []string{wadeClaim},
+		},
+		{
+			name: "season 2026",
+			args: map[string]any{"season": 2026},
+			wantOther: []string{
+				"mgr_chris 1/1/0/0", "mgr_michael 1/0/0/1", "mgr_daniel 0/0/0/0", "mgr_dave 0/0/0/0",
+			},
+			wantClaims: []string{fredClaim},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := callWaivers(t, cs, tt.args)
+			if res.IsError {
+				t.Fatalf("IsError = true: %s", resultText(res))
+			}
+			got := decodeWaivers(t, res)
+			if rows := waiverOtherRows(got); !slices.Equal(rows, tt.wantOther) {
+				t.Errorf("managers (bids/won/lost/other) =\n  %v\nwant\n  %v", rows, tt.wantOther)
+			}
+			if rows := waiverClaimRows(got); !slices.Equal(rows, tt.wantClaims) {
+				t.Errorf("claims =\n  %v\nwant\n  %v", rows, tt.wantClaims)
+			}
+		})
+	}
+}
+
+// The plain fixture has no failure notes: nothing is failed_other, so every
+// existing EXPECTED value stands.
+func TestGetWaiverActivityFixtureHasNoOtherFailures(t *testing.T) {
+	got := decodeWaivers(t, callWaivers(t, connectFixture(t), map[string]any{}))
+	if rows := waiverOtherRows(got); !slices.Equal(rows, []string{
+		"mgr_chris 2/1/1/0", "mgr_dave 1/1/0/0", "mgr_michael 1/0/1/0", "mgr_daniel 0/0/0/0",
+	}) {
+		t.Errorf("managers (bids/won/lost/other) = %v", rows)
+	}
 }

@@ -16,7 +16,23 @@ type WaiverBid struct {
 	PlayerID      string
 	Player        string
 	Bid           int
-	Won           bool // the claim's status is complete; any other status lost
+	Won           bool   // the claim's status is complete; any other status failed
+	Notes         string // Sleeper's note on the claim; for a failed claim, why it failed
+}
+
+// WaiverFailure is why a failed waiver claim failed, as far as waiver stats care.
+type WaiverFailure int
+
+const (
+	// WaiverFailureLost: outbid by another owner, or no reason recorded.
+	WaiverFailureLost WaiverFailure = iota + 1
+	// WaiverFailureOther: roster full, over budget, a locked drop, or any note not recognised.
+	WaiverFailureOther
+)
+
+// ClassifyWaiverFailure reads Sleeper's note on a failed claim. Not implemented yet ([red]).
+func ClassifyWaiverFailure(notes string) WaiverFailure {
+	return 0
 }
 
 // ManagerRef names a manager who appears in the summary even with no bids.
@@ -29,9 +45,10 @@ type ManagerRef struct {
 type ManagerWaivers struct {
 	ManagerID     string
 	Name          string
-	BidsPlaced    int // WaiversWon + WaiversLost
+	BidsPlaced    int // WaiversWon + WaiversLost + FailedOther
 	WaiversWon    int
-	WaiversLost   int
+	WaiversLost   int // failed claims outbid by another owner (or with no reason recorded)
+	FailedOther   int // failed claims for another reason: roster full, over budget, ...
 	FAABSpent     int // sum of winning bids
 	ContestedWins int // wins with a runner-up
 	OverbidTotal  int // sum of Overbid over contested wins

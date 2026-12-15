@@ -39,6 +39,7 @@ type waiverManagerRow struct {
 	BidsPlaced    int    `json:"bids_placed" jsonschema:"waiver bids placed: waivers_won + waivers_lost"`
 	WaiversWon    int    `json:"waivers_won"`
 	WaiversLost   int    `json:"waivers_lost" jsonschema:"failed waiver claims"`
+	FailedOther   int    `json:"failed_other"`
 	FAABSpent     int    `json:"faab_spent" jsonschema:"sum of winning bids"`
 	ContestedWins int    `json:"contested_wins" jsonschema:"won waivers that had a runner-up"`
 	OverbidTotal  int    `json:"overbid_total" jsonschema:"sum of overbids over contested wins"`

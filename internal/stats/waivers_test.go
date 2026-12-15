@@ -20,6 +20,47 @@ func bid(season, week int, manager, player string, amount int, won bool) stats.W
 	}
 }
 
+// Sleeper's notes on failed waiver claims, as they appear in data/league.db
+// (eval/questions.md #15b counts them: 577, 213, 9 and 1 of 800).
+const (
+	noteOutbid = "This player was claimed by another owner."
+	noteRoster = "Unfortunately, your roster will have too many players after this transaction."
+	noteBudget = "You are over the budget for this transaction."
+	noteDrop   = "One of the players you are trying to drop has already started playing."
+)
+
+// noted sets a bid's Sleeper note.
+func noted(b stats.WaiverBid, notes string) stats.WaiverBid {
+	b.Notes = notes
+	return b
+}
+
+func TestClassifyWaiverFailure(t *testing.T) {
+	tests := []struct {
+		name  string
+		notes string
+		want  stats.WaiverFailure
+	}{
+		{"outbid by another owner", noteOutbid, stats.WaiverFailureLost},
+		{"outbid, different case and spacing", "  this player was CLAIMED BY ANOTHER OWNER ", stats.WaiverFailureLost},
+		// No note: the fixture's bids, and Sleeper's commonest failure.
+		{"no note", "", stats.WaiverFailureLost},
+		{"roster full", noteRoster, stats.WaiverFailureOther},
+		{"over budget", noteBudget, stats.WaiverFailureOther},
+		{"drop already playing", noteDrop, stats.WaiverFailureOther},
+		// A message we don't know is more likely a new failure type than a new
+		// wording for being outbid, so it is not counted as a waiver lost.
+		{"unrecognised note", "Waivers are locked for this week.", stats.WaiverFailureOther},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stats.ClassifyWaiverFailure(tt.notes); got != tt.want {
+				t.Errorf("ClassifyWaiverFailure(%q) = %d, want %d", tt.notes, got, tt.want)
+			}
+		})
+	}
+}
+
 func refs(names ...string) []stats.ManagerRef {
 	out := make([]stats.ManagerRef, 0, len(names))
 	for _, n := range names {
@@ -66,6 +107,9 @@ func TestWaiverActivity(t *testing.T) {
 		bids         []stats.WaiverBid
 		wantManagers []string // waiverManagerKeys, in order
 		wantClaims   []string // waiverClaimKeys, in order
+		// wantFailedOther, when set, is FailedOther by manager name; every manager not
+		// named must have 0. Unset leaves FailedOther unchecked.
+		wantFailedOther map[string]int
 	}{
 		{
 			// The fixture's Wade Waiver auction: 30 - 22 = 8. Michael's 10 is not the runner-up.
@@ -178,7 +222,10 @@ func TestWaiverActivity(t *testing.T) {
 				"Bob 1/0/1 spent=0 contested=0 overbid=0",
 				"Cat 1/0/1 spent=0 contested=0 overbid=0",
 			},
-			wantClaims: []string{"2025 W1 Pat Ann 10 runner-up=Cat@6 overbid=4 bidders=3"},
+			// Bug 3: bidders is the winner plus the bids it beat, so Bob's 40 is not a
+			// bidder either (was 3; the old count included a bid this test says failed
+			// for another reason).
+			wantClaims: []string{"2025 W1 Pat Ann 10 runner-up=Cat@6 overbid=4 bidders=2"},
 		},
 		{
 			// Bob and Cat both bid 15: the runner-up is named by name order; 20 - 15 = 5.
@@ -230,6 +277,113 @@ func TestWaiverActivity(t *testing.T) {
 			},
 			wantClaims: []string{"2025 W1 Pat Zoe 3 runner-up=-@- overbid=- bidders=1"},
 		},
+		// Bug 3: Sleeper's note says why a claim failed. Only an outbid claim (or one with
+		// no note, like every fixture bid above) is a waiver lost or a runner-up; roster
+		// and budget failures are FailedOther. The key's bids/won/lost leave them out
+		// of "lost", so Bob below reads 1/0/0.
+		{
+			// Bob's 15 failed on roster size, not to Ann: uncontested, 1 bidder.
+			name:     "a roster failure below the winning bid is not the runner-up",
+			managers: refs("Ann", "Bob"),
+			bids: []stats.WaiverBid{
+				bid(2025, 1, "Ann", "Pat", 20, true),
+				noted(bid(2025, 1, "Bob", "Pat", 15, false), noteRoster),
+			},
+			wantManagers: []string{
+				"Ann 1/1/0 spent=20 contested=0 overbid=0",
+				"Bob 1/0/0 spent=0 contested=0 overbid=0",
+			},
+			wantClaims:      []string{"2025 W1 Pat Ann 20 runner-up=-@- overbid=- bidders=1"},
+			wantFailedOther: map[string]int{"Bob": 1},
+		},
+		{
+			// Bob's 18 failed on roster size; Cat's 12 was outbid: runner-up Cat,
+			// overbid 20 - 12 = 8, bidders Ann and Cat = 2.
+			name:     "the runner-up is the highest outbid bid, skipping a roster failure",
+			managers: refs("Ann", "Bob", "Cat"),
+			bids: []stats.WaiverBid{
+				bid(2025, 1, "Ann", "Pat", 20, true),
+				noted(bid(2025, 1, "Bob", "Pat", 18, false), noteRoster),
+				noted(bid(2025, 1, "Cat", "Pat", 12, false), noteOutbid),
+			},
+			wantManagers: []string{
+				"Ann 1/1/0 spent=20 contested=1 overbid=8",
+				"Bob 1/0/0 spent=0 contested=0 overbid=0",
+				"Cat 1/0/1 spent=0 contested=0 overbid=0",
+			},
+			wantClaims:      []string{"2025 W1 Pat Ann 20 runner-up=Cat@12 overbid=8 bidders=2"},
+			wantFailedOther: map[string]int{"Bob": 1},
+		},
+		{
+			// The real outbid note: Bob's 22 lost to Ann's 30, overbid 8.
+			name:     "a bid with the outbid note is a waiver lost and the runner-up",
+			managers: refs("Ann", "Bob"),
+			bids: []stats.WaiverBid{
+				bid(2025, 2, "Ann", "Wade", 30, true),
+				noted(bid(2025, 2, "Bob", "Wade", 22, false), noteOutbid),
+			},
+			wantManagers: []string{
+				"Ann 1/1/0 spent=30 contested=1 overbid=8",
+				"Bob 1/0/1 spent=0 contested=0 overbid=0",
+			},
+			wantClaims:      []string{"2025 W2 Wade Ann 30 runner-up=Bob@22 overbid=8 bidders=2"},
+			wantFailedOther: map[string]int{},
+		},
+		{
+			// Over budget and a locked drop are failures for another reason too.
+			name:     "budget and locked-drop failures are FailedOther, not lost",
+			managers: refs("Ann", "Bob", "Cat"),
+			bids: []stats.WaiverBid{
+				bid(2025, 1, "Ann", "Pat", 10, true),
+				noted(bid(2025, 1, "Bob", "Pat", 9, false), noteBudget),
+				noted(bid(2025, 1, "Cat", "Pat", 8, false), noteDrop),
+			},
+			wantManagers: []string{
+				"Ann 1/1/0 spent=10 contested=0 overbid=0",
+				"Bob 1/0/0 spent=0 contested=0 overbid=0",
+				"Cat 1/0/0 spent=0 contested=0 overbid=0",
+			},
+			wantClaims:      []string{"2025 W1 Pat Ann 10 runner-up=-@- overbid=- bidders=1"},
+			wantFailedOther: map[string]int{"Bob": 1, "Cat": 1},
+		},
+		{
+			// Nobody won and nobody was outbid: no claim, no waivers lost.
+			name:     "an auction where every bid failed on roster size lists no claim",
+			managers: refs("Bob", "Cat"),
+			bids: []stats.WaiverBid{
+				noted(bid(2025, 1, "Bob", "Pat", 12, false), noteRoster),
+				noted(bid(2025, 1, "Cat", "Pat", 10, false), noteRoster),
+			},
+			wantManagers: []string{
+				"Bob 1/0/0 spent=0 contested=0 overbid=0",
+				"Cat 1/0/0 spent=0 contested=0 overbid=0",
+			},
+			wantClaims:      []string{},
+			wantFailedOther: map[string]int{"Bob": 1, "Cat": 1},
+		},
+		{
+			// The real league's 2025 week 13 case: the same player claimed twice in one
+			// week. Ann's 125 beat Cat's 50 (overbid 75, bidders 2). Bob's 1 beat nobody:
+			// Cat's 50 is above it and Ann is another winner, so 1 bidder, uncontested.
+			// Managers: 1 bid each, then spent 125, 1, 0.
+			name:     "two winners in one week: each claim counts only the bids it beat",
+			managers: refs("Ann", "Bob", "Cat"),
+			bids: []stats.WaiverBid{
+				bid(2025, 13, "Bob", "Pat", 1, true),
+				bid(2025, 13, "Ann", "Pat", 125, true),
+				noted(bid(2025, 13, "Cat", "Pat", 50, false), noteOutbid),
+			},
+			wantManagers: []string{
+				"Ann 1/1/0 spent=125 contested=1 overbid=75",
+				"Bob 1/1/0 spent=1 contested=0 overbid=0",
+				"Cat 1/0/1 spent=0 contested=0 overbid=0",
+			},
+			wantClaims: []string{
+				"2025 W13 Pat Ann 125 runner-up=Cat@50 overbid=75 bidders=2",
+				"2025 W13 Pat Bob 1 runner-up=-@- overbid=- bidders=1",
+			},
+			wantFailedOther: map[string]int{},
+		},
 		{
 			name:         "no bids gives a zero row per manager and no claims",
 			managers:     refs("Bob", "Ann"),
@@ -248,6 +402,13 @@ func TestWaiverActivity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := stats.WaiverActivity(tt.managers, tt.bids)
+			if tt.wantFailedOther != nil {
+				for _, m := range got.Managers {
+					if m.FailedOther != tt.wantFailedOther[m.Name] {
+						t.Errorf("%s FailedOther = %d, want %d", m.Name, m.FailedOther, tt.wantFailedOther[m.Name])
+					}
+				}
+			}
 			if keys := waiverManagerKeys(got.Managers); !slices.Equal(keys, tt.wantManagers) {
 				t.Errorf("managers =\n  %v\nwant\n  %v", keys, tt.wantManagers)
 			}
