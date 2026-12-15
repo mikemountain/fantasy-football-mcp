@@ -234,6 +234,44 @@ shows the first 25, with `truncated: true` and the note "claims shows the first 
   claims are listed. `bidders` now counts only the bids each winner beat, so neither counts the
   other.
 
+## 16. Draft questions
+Run on 2026-12-14 after `195cb86` (S4 and S4b), same data (2026 is in progress through week 13).
+The client was a throwaway Go program that started the built server over stdio with the go-sdk
+`CommandTransport`. A pick's value is the player's regular-season points that season on any team in
+the league. Main league only: 2019 and 2021–2026, 12 teams, 14–15 rounds, keepers left out.
+
+### 16a. Which player has been drafted by the most managers?
+**Tool chain:** `get_draft_report(report: "most_drafted", limit: 12)`
+
+✅ The fixture equivalent is Ryan Runner, drafted by Michael in 2025 and Chris in 2026. In the real
+league, **no player has been drafted by more than 6 different managers**, and 10 players share that
+mark. Five of them were drafted in all 7 seasons, by 6 managers: **Baker Mayfield, Chris Godwin Jr.,
+George Kittle, Patrick Mahomes and Tony Pollard**. The other five were drafted 6 times by 6 different
+managers: A.J. Brown, Dak Prescott, Jalen Hurts, Kyle Pitts Sr. and Mark Andrews. Aaron Jones Sr.
+and Christian McCaffrey were also drafted 7 times, but by 5 managers. The tool shows 12 of the 468
+players drafted, with `truncated: true`.
+
+### 16b. Which manager has the most hits after round 8?
+**Tool chain:** `get_draft_report(report: "late_hits", after_round: 8, limit: 20)`
+
+✅ The fixture equivalent: with `after_round: 2` and `hit_rank: 2`, Daniel (Wes Late, WR1) and Dave
+(Larry Late, RB1) have 1 hit each and Chris has none. In the real league a hit is a pick in round 9
+or later that reached the weekly-starter line among that season's drafted players: top 24 RB and
+WR, top 12 QB and TE. K and DEF are left out (`excluded_positions`).
+- **Most hits:** BigTuna1, **14 of 42 late picks** (.333): for example Brian Thomas Jr. (2024 round
+  9, WR5), Isaiah Likely (2026 round 9, TE2) and Courtland Sutton twice. Then bruncola 13 of 39
+  (.333; Brock Purdy 2023 round 9 QB4, Raheem Mostert 2023 round 12 RB2) and aj4 11 of 35.
+- **Fewest:** raviraaaj, 6 of 37. joecarrigan has the best rate (5 of 12, .417) over the
+  fewest late picks.
+- **By position:** 42 WR, 19 RB, 21 QB and 34 TE hits. These match the read-only SQL in S4b.
+
+**Hit rule changed in S4b.** The first S4 run counted a hit as top 12 among drafted players at every
+position. Because about 11 kickers and 5 defenses are drafted a season, read-only SQL counted 70 of
+74 late kickers and 35 of 36 late defenses as hits, against 8 of 130 late RBs and 11 of 170 late
+WRs (⚠️ then). Ranking against every rostered player
+didn't fix it: late kickers would still hit 69% of the time. The rule now uses the league's starting
+slots. Superflex slots (2019–2023) are not counted, so QBs use the top-12 line in every season.
+
 ---
 
 ## Error paths checked in the same run
@@ -251,6 +289,9 @@ shows the first 25, with `truncated: true` and the note "claims shows the first 
 | `get_keeper_history(manager: "mikemountain", player: "Derrick Henry")` (S1) | Not an error: 0 rows, note "mikemountain never kept Derrick Henry" |
 | `get_waiver_activity(season: 2020)` (S2) | `IsError`: "the league has no season 2020", listing 2019 and 2021–2026 (2020 is the supplemental league, which the tool leaves out) |
 | `get_waiver_activity(season: 1999)` (S2) | `IsError` listing the same 7 seasons |
+| `get_draft_report(report: "nope")` (S4) | `IsError`: "report "nope" is not valid: use one of most_drafted, late_hits" |
+| `get_draft_report(report: "late_hits", position: "XX")` (S4) | `IsError` listing QB, RB, WR, TE, K, DEF |
+| `get_draft_report(report: "late_hits", after_round: 14, season_from: 2025)` (S4) | Not an error: 0 rows, note "no picks after round 14 match these filters (the drafts go to round 14); lower after_round" |
 
 ## Also seen
 - `query_game_splits(manager: "mikemountain", scope: "playoffs")`: **9-0** in winners-bracket games
