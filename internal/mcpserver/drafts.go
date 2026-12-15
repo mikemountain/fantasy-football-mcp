@@ -87,11 +87,47 @@ type lateHitsRow struct {
 	HitList   []draftHitRow `json:"hit_list"`
 }
 
+type positionValueRow struct {
+	Position   string  `json:"position"`
+	ManagerID  string  `json:"manager_id"`
+	Manager    string  `json:"manager"`
+	Picks      int     `json:"picks"`
+	TotalDelta float64 `json:"total_delta" jsonschema:"sum of actual minus expected points, 2 decimals"`
+	AvgDelta   float64 `json:"avg_delta" jsonschema:"total_delta / picks, 2 decimals"`
+}
+
+type draftMissRow struct {
+	Season       int     `json:"season"`
+	Round        int     `json:"round"`
+	PickNo       int     `json:"pick_no"`
+	Player       string  `json:"player"`
+	Position     string  `json:"position"`
+	Points       float64 `json:"points"`
+	BetterPlayer string  `json:"better_player" jsonschema:"the highest scorer at the position drafted later that season"`
+	BetterPickNo int     `json:"better_pick_no"`
+	BetterPoints float64 `json:"better_points"`
+	Regret       float64 `json:"regret" jsonschema:"better_points - points"`
+}
+
+type missesRow struct {
+	ManagerID     string        `json:"manager_id"`
+	Manager       string        `json:"manager"`
+	Picks         int           `json:"picks"`
+	Misses        int           `json:"misses"`
+	MissRate      float64       `json:"miss_rate" jsonschema:"misses / picks, 3 decimals"`
+	TotalRegret   float64       `json:"total_regret"`
+	RegretPerPick float64       `json:"regret_per_pick" jsonschema:"total_regret / picks, 2 decimals"`
+	BiggestMiss   *draftMissRow `json:"biggest_miss,omitempty" jsonschema:"absent when the manager has no misses"`
+}
+
 type getDraftReportOutput struct {
 	Report      string             `json:"report"`
 	Filters     draftReportFilters `json:"filters" jsonschema:"the filters applied, defaults included"`
 	MostDrafted []mostDraftedRow   `json:"most_drafted,omitempty" jsonschema:"report most_drafted"`
 	LateHits    []lateHitsRow      `json:"late_hits,omitempty" jsonschema:"report late_hits"`
+	// PositionValue and Misses are not filled in yet ([red]).
+	PositionValue []positionValueRow `json:"position_value,omitempty" jsonschema:"report position_value"`
+	Misses        []missesRow        `json:"misses,omitempty" jsonschema:"report misses"`
 	Total       int                `json:"total" jsonschema:"rows before limit"`
 	Truncated   bool               `json:"truncated" jsonschema:"true when rows were cut to limit"`
 	Note        string             `json:"note,omitempty"`
@@ -104,7 +140,7 @@ const (
 )
 
 // draftReports are the valid values of report, in the order the description lists them.
-var draftReports = []string{"most_drafted", "late_hits"}
+var draftReports = []string{"most_drafted", "late_hits", "position_value", "misses"}
 
 // draftPositions are the positions a pick can be filtered to.
 var draftPositions = []string{"QB", "RB", "WR", "TE", "K", "DEF"}

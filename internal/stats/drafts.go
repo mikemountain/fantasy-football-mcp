@@ -183,3 +183,46 @@ func LateHits(picks []DraftPick, opts LateHitOptions) []ManagerLateHits {
 	})
 	return out
 }
+
+// ManagerPositionValue is one manager's value over expectation at one position.
+// A pick's expected points are what the k-th best finisher at its position
+// scored that season, where k is its draft rank; its delta is actual − expected.
+type ManagerPositionValue struct {
+	Position  string
+	ManagerID string
+	Name      string
+	Picks     int
+	Total     float64 // sum of the picks' deltas
+	Avg       float64 // Total / Picks
+}
+
+// PositionValue sums each manager's deltas per position across seasons.
+// Not implemented yet ([red]).
+func PositionValue(picks []DraftPick) []ManagerPositionValue {
+	return nil
+}
+
+// DraftMiss is a pick outscored by a same-position player drafted later that season.
+type DraftMiss struct {
+	Pick   DraftPick
+	Better DraftPick // the highest scorer at the position drafted after Pick
+	Regret float64   // Better.Points − Pick.Points
+}
+
+// ManagerMisses is one manager's draft regret.
+type ManagerMisses struct {
+	ManagerID     string
+	Name          string
+	Picks         int
+	Misses        int
+	MissRate      float64 // Misses / Picks
+	TotalRegret   float64
+	RegretPerPick float64    // TotalRegret / Picks
+	Biggest       *DraftMiss // nil when the manager has no misses
+}
+
+// Misses counts each manager's picks that a later same-position pick outscored.
+// Not implemented yet ([red]).
+func Misses(picks []DraftPick) []ManagerMisses {
+	return nil
+}

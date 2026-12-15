@@ -363,3 +363,255 @@ func TestLateHits(t *testing.T) {
 		})
 	}
 }
+
+// valueKey renders a row as "position manager picks total avg".
+func valueKey(v stats.ManagerPositionValue) string {
+	return fmt.Sprintf("%s %s %d %.1f %.2f", v.Position, v.Name, v.Picks, v.Total, v.Avg)
+}
+
+func TestPositionValue(t *testing.T) {
+	tests := []struct {
+		name  string
+		picks []stats.DraftPick
+		want  []string
+	}{
+		{
+			name:  "no picks",
+			picks: nil,
+			want:  nil,
+		},
+		{
+			// Expected = points of the k-th best finisher, k = draft rank.
+			// QB: finish 90, 70, 30; drafted Quinn 90, Quentin 70, Quincy 30 -> all 0.
+			// RB: finish 75, 60, 40, 30; drafted Ryan 60-75 = -15, Rex 30-60 = -30,
+			//     Ricky 40-40 = 0, Larry 75-30 = +45. Dave (0+45)/2 = +22.5.
+			// WR: finish 55, 50, 45, 20; drafted Wally 50-55 = -5, Willy 45-50 = -5,
+			//     Walt 20-45 = -25, Wes 55-20 = +35. Daniel (-5+35)/2 = +15.
+			// Positions alphabetical, then avg high to low, then name (the QB zeros).
+			name:  "fixture 2025",
+			picks: fixture2025(),
+			want: []string{
+				"QB Chris 1 0.0 0.00",
+				"QB Daniel 1 0.0 0.00",
+				"QB Dave 1 0.0 0.00",
+				"RB Dave 2 45.0 22.50",
+				"RB Michael 1 -15.0 -15.00",
+				"RB Chris 1 -30.0 -30.00",
+				"WR Daniel 2 30.0 15.00",
+				"WR Chris 1 -5.0 -5.00",
+				"WR Michael 1 -25.0 -25.00",
+			},
+		},
+		{
+			// Each season sets its own expectations, then rows add up across seasons.
+			//   2025: finish 30, 10 -> Michael 10-30 = -20, Dave 30-10 = +20.
+			//   2026: finish 50, 40 -> Michael 40-50 = -10, Dave 50-40 = +10.
+			//   Michael -30 / 2 = -15, Dave +30 / 2 = +15.
+			// Pooled, Michael's first pick would be judged against 50 (-40).
+			name: "seasons are not pooled",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Alpha", "RB", 10),
+				pick(2025, 2, "Dave", "Bravo", "RB", 30),
+				pick(2026, 1, "Michael", "Charlie", "RB", 40),
+				pick(2026, 2, "Dave", "Delta", "RB", 50),
+			},
+			want: []string{
+				"RB Dave 2 30.0 15.00",
+				"RB Michael 2 -30.0 -15.00",
+			},
+		},
+		{
+			// Finish 80, 50, 50: Alpha 50-80 = -30, Bravo 50-50 = 0, Charlie 80-50 = +30.
+			name: "equal points",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Alpha", "RB", 50),
+				pick(2025, 2, "Dave", "Bravo", "RB", 50),
+				pick(2025, 3, "Daniel", "Charlie", "RB", 80),
+			},
+			want: []string{
+				"RB Daniel 1 30.0 30.00",
+				"RB Dave 1 0.0 0.00",
+				"RB Michael 1 -30.0 -30.00",
+			},
+		},
+		{
+			// A never-rostered player scores 0: 0-12 = -12, and the later pick 12-0 = +12.
+			name: "zero points",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Never Rostered", "TE", 0),
+				pick(2025, 2, "Dave", "Started", "TE", 12),
+			},
+			want: []string{
+				"TE Dave 1 12.0 12.00",
+				"TE Michael 1 -12.0 -12.00",
+			},
+		},
+		{
+			// The only player at a position is his own expectation. K sorts before TE.
+			name: "one pick at a position, positions alphabetical",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Tight", "TE", 70),
+				pick(2025, 2, "Dave", "Boot", "K", 90),
+			},
+			want: []string{
+				"K Dave 1 0.0 0.00",
+				"TE Michael 1 0.0 0.00",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var keys []string
+			for _, v := range stats.PositionValue(tt.picks) {
+				keys = append(keys, valueKey(v))
+			}
+			if !slices.Equal(keys, tt.want) {
+				t.Errorf("PositionValue:\n got  %q\n want %q", keys, tt.want)
+			}
+		})
+	}
+}
+
+// Deltas compare each pick with a reordering of the same points, so they sum
+// to 0 for every season and position.
+func TestPositionValueSumsToZero(t *testing.T) {
+	picks := append(fixture2025(),
+		pick(2026, 1, "Dave", "Alpha", "RB", 33),
+		pick(2026, 2, "Chris", "Bravo", "RB", 0),
+		pick(2026, 3, "Michael", "Charlie", "RB", 81.5),
+	)
+	got := stats.PositionValue(picks)
+	if len(got) == 0 {
+		t.Fatal("PositionValue returned no rows")
+	}
+	sums := map[string]float64{}
+	for _, v := range got {
+		sums[v.Position] += v.Total
+	}
+	for pos, sum := range sums {
+		if sum > 1e-9 || sum < -1e-9 {
+			t.Errorf("%s deltas sum to %v, want 0", pos, sum)
+		}
+	}
+}
+
+// missKey renders a row as "manager misses/picks rate regret perPick biggest".
+func missKey(m stats.ManagerMisses) string {
+	biggest := "-"
+	if m.Biggest != nil {
+		biggest = fmt.Sprintf("%s->%s %.1f", m.Biggest.Pick.Player, m.Biggest.Better.Player, m.Biggest.Regret)
+	}
+	return fmt.Sprintf("%s %d/%d %.3f %.1f %.2f %s",
+		m.Name, m.Misses, m.Picks, m.MissRate, m.TotalRegret, m.RegretPerPick, biggest)
+}
+
+func TestMisses(t *testing.T) {
+	tests := []struct {
+		name  string
+		picks []stats.DraftPick
+		want  []string
+	}{
+		{
+			name:  "no picks",
+			picks: nil,
+			want:  nil,
+		},
+		{
+			// Regret = best later same-position pick's points - this pick's points.
+			//   RB: Ryan 60 -> Larry 75 = 15 | Rex 30 -> Larry = 45 | Ricky 40 -> Larry = 35
+			//   WR: Wally 50 -> Wes 55 = 5 | Willy 45 -> Wes = 10 | Walt 20 -> Wes = 35
+			//   QB: each QB outscored every later one: no misses. Larry and Wes: none later.
+			// Michael 50/2 = 25.00 | Chris 55/3 = 18.33 | Dave 35/3 = 11.67 | Daniel 5/3 = 1.67
+			name:  "fixture 2025",
+			picks: fixture2025(),
+			want: []string{
+				"Michael 2/2 1.000 50.0 25.00 Walt Slot->Wes Late 35.0",
+				"Chris 2/3 0.667 55.0 18.33 Rex Rusher->Larry Late 45.0",
+				"Dave 1/3 0.333 35.0 11.67 Ricky Reserve->Larry Late 35.0",
+				"Daniel 1/3 0.333 5.0 1.67 Wally Wideout->Wes Late 5.0",
+			},
+		},
+		{
+			// A is outscored by B (50) and C (70): regret is against the best, C.
+			name: "regret is against the best later pick",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Alpha", "RB", 40),
+				pick(2025, 2, "Dave", "Bravo", "RB", 50),
+				pick(2025, 3, "Chris", "Charlie", "RB", 70),
+			},
+			want: []string{
+				"Michael 1/1 1.000 30.0 30.00 Alpha->Charlie 30.0",
+				"Dave 1/1 1.000 20.0 20.00 Bravo->Charlie 20.0",
+				"Chris 0/1 0.000 0.0 0.00 -",
+			},
+		},
+		{
+			name: "equal points is not a miss",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Alpha", "RB", 50),
+				pick(2025, 2, "Dave", "Bravo", "RB", 50),
+			},
+			want: []string{
+				"Dave 0/1 0.000 0.0 0.00 -",
+				"Michael 0/1 0.000 0.0 0.00 -",
+			},
+		},
+		{
+			// Bravo was outscored, but by a player drafted before him.
+			name: "only later picks count",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Alpha", "RB", 80),
+				pick(2025, 2, "Dave", "Bravo", "RB", 30),
+			},
+			want: []string{
+				"Dave 0/1 0.000 0.0 0.00 -",
+				"Michael 0/1 0.000 0.0 0.00 -",
+			},
+		},
+		{
+			// A later WR and a 2026 RB both outscore Alpha, but neither counts.
+			name: "other positions and seasons do not count",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Alpha", "RB", 20),
+				pick(2025, 2, "Dave", "Bravo", "WR", 90),
+				pick(2026, 1, "Chris", "Charlie", "RB", 90),
+			},
+			want: []string{
+				"Chris 0/1 0.000 0.0 0.00 -",
+				"Dave 0/1 0.000 0.0 0.00 -",
+				"Michael 0/1 0.000 0.0 0.00 -",
+			},
+		},
+		{
+			// Michael: Rb Early -> Rb Late 20 and Wr Early -> Wr Late 20; 40/2 = 20.00.
+			//          Equal misses: the biggest is the earlier pick, Rb Early.
+			// Chris (2026): Bust -> Find 20; 20/1 = 20.00, ties Michael: name order.
+			// Dave: 3 picks, none outscored later.
+			name: "ties: name order, and the earlier pick is the biggest miss",
+			picks: []stats.DraftPick{
+				pick(2025, 1, "Michael", "Rb Early", "RB", 10),
+				pick(2025, 2, "Michael", "Wr Early", "WR", 10),
+				pick(2025, 3, "Dave", "Rb Late", "RB", 30),
+				pick(2025, 4, "Dave", "Wr Late", "WR", 30),
+				pick(2026, 1, "Chris", "Bust", "RB", 0),
+				pick(2026, 2, "Dave", "Find", "RB", 20),
+			},
+			want: []string{
+				"Chris 1/1 1.000 20.0 20.00 Bust->Find 20.0",
+				"Michael 2/2 1.000 40.0 20.00 Rb Early->Rb Late 20.0",
+				"Dave 0/3 0.000 0.0 0.00 -",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var keys []string
+			for _, m := range stats.Misses(tt.picks) {
+				keys = append(keys, missKey(m))
+			}
+			if !slices.Equal(keys, tt.want) {
+				t.Errorf("Misses:\n got  %q\n want %q", keys, tt.want)
+			}
+		})
+	}
+}
