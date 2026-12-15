@@ -193,9 +193,38 @@ through week 13).
 With no filters, the league has **69 keeper picks** (2021 on; none in 2019). The tool shows the
 first 25 with `truncated: true` and the note "keepers shows the first 25 of 69 keeper picks".
 
-### 15b. Waiver overbids
-❌ **Not answerable yet.** The fixture expects Dave to have overbid by 8 on Wade Waiver, but that
-needs stretch ticket S2 (`get_waiver_activity`), which isn't built.
+### 15b. Who spends, loses and overpays the most on waivers?
+Run on 2026-12-14 after `73ba6cf` (S2), same data, with a throwaway Node stdio client.
+
+**Tool chain:** `get_waiver_activity()`, `get_waiver_activity(season: 2025)`, `get_waiver_activity(season: 2026)`
+
+⚠️ The fixture equivalent is Dave overbidding by 8 on Wade Waiver (his 30 over Chris's 22), while
+Chris's uncontested Fred Faab claim has no overbid. In the real league (2019, 2021–2026) there are
+**1,664 waiver bids: 864 won and 800 failed**, across 13 managers. The claims list shows the first
+25 of the 864 won waivers, with `truncated: true` and the note "claims shows the first 25 of 864
+won waivers".
+
+- **Most bids:** raviraaaj, 291 (115 won, 176 lost). **Most FAAB spent:** NolanAQ, $6,033.
+- **Highest total overbid:** BigTuna1, $2,382 over 16 contested wins (about $149 each), just ahead
+  of raviraaaj ($2,326 over 43) and NolanAQ ($2,234 over 36). The lowest is joecarrigan, $321 over 7.
+- **mikemountain:** 73 bids, 39 won, 34 lost, $4,711 spent, $1,491 overbid over 18 contested wins.
+- **2025:** aj4, raviraaaj, NolanAQ and CMPunk019 each spent the full $1,000 budget.
+- **2026 week 1:** CMPunk019 won Jalen Coker at $375 over NolanAQ's $353 (overbid 22, 4 bidders).
+  aj4's $91 claim on Emmett Johnson was uncontested, so it has no `overbid` key.
+- **Cross-check:** read-only SQL confirms that FAAB spent equals `season_teams.waiver_budget_used`
+  for every manager-season.
+
+**Why ⚠️:** Sleeper records why a claim failed, and the tool doesn't use that reason yet.
+- Of the 800 failed bids, 577 lost to another owner. 213 failed because the roster would be too
+  full, 9 were over budget, and 1 tried to drop a player whose game had started. So `waivers_lost`
+  overstates waivers lost to someone else by 223.
+- 52 failed bids were above the winning bid, and all of them were roster or budget failures. The
+  "never above the winning bid" rule correctly leaves them out of the runner-up.
+- But in 17 of the 310 claims that have a runner-up, the runner-up is a roster failure below the
+  winning bid. Counting only bids that lost to another owner, 13 of those claims would be
+  uncontested and 2 would have a different overbid.
+- One auction has two winners: player 4037 in 2025 week 13, claimed at $1 and again at $125. Both
+  claims are listed, and each counts the other as a bidder.
 
 ---
 
@@ -212,6 +241,8 @@ needs stretch ticket S2 (`get_waiver_activity`), which isn't built.
 | `get_keeper_history(player: "Patrick Mahomes")` (S1) | `IsError`: never kept or misspelt, listing the first 25 of 43 kept players "and 18 more" |
 | `get_keeper_history(manager: "j")` (S1) | `IsError`: matches jasmin and joecarrigan |
 | `get_keeper_history(manager: "mikemountain", player: "Derrick Henry")` (S1) | Not an error: 0 rows, note "mikemountain never kept Derrick Henry" |
+| `get_waiver_activity(season: 2020)` (S2) | `IsError`: "the league has no season 2020", listing 2019 and 2021–2026 (2020 is the supplemental league, which the tool leaves out) |
+| `get_waiver_activity(season: 1999)` (S2) | `IsError` listing the same 7 seasons |
 
 ## Also seen
 - `query_game_splits(manager: "mikemountain", scope: "playoffs")`: **9-0** in winners-bracket games
