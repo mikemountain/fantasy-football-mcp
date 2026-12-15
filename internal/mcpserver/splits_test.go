@@ -229,6 +229,8 @@ func TestQueryGameSplitsInvalidInput(t *testing.T) {
 		{"missing manager", map[string]any{}, []string{"manager"}},
 		{"blank manager", map[string]any{"manager": "  "}, []string{"manager"}},
 		{"unknown manager", map[string]any{"manager": "Zed"}, []string{"Zed", "Chris", "Daniel", "Dave", "Michael"}},
+		// "mgr" is a prefix of every fixture manager_id; IDs match only exactly, so this must be not-found, not ambiguous.
+		{"manager_id prefix", map[string]any{"manager": "mgr"}, []string{"no manager matches", "mgr", "Chris", "Daniel", "Dave", "Michael"}},
 		{"ambiguous manager", map[string]any{"manager": "Da"}, []string{"Daniel", "Dave"}},
 		{"bad after_result", map[string]any{"manager": "Michael", "after_result": "X"}, []string{"after_result"}},
 		{"unknown opponent", map[string]any{"manager": "Michael", "opponent": "Zed"}, []string{"Zed"}},

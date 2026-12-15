@@ -120,6 +120,14 @@ func TestResolveManagerSingleMatch(t *testing.T) {
 		{"DAVE", "mgr_dave", "Dave"},
 		// Prefix of "Daniel", "Dan the Man" and "danman": three names, one manager, so not ambiguous.
 		{"Dan", "mgr_daniel", "Daniel"},
+		// Single-letter prefix "M" matches Michael's names only; must not prefix-match mgr_* IDs of other managers.
+		{"M", "mgr_michael", "Michael"},
+		// Exact manager_id still resolves, case-insensitively.
+		{"mgr_michael", "mgr_michael", "Michael"},
+		{"MGR_MICHAEL", "mgr_michael", "Michael"},
+		// Exact merged sleeper_user_id resolves case-insensitively to the canonical manager.
+		{"u_mike_old", "mgr_michael", "Michael"},
+		{"U_MIKE_OLD", "mgr_michael", "Michael"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
@@ -164,19 +172,24 @@ func TestResolveManagerAmbiguous(t *testing.T) {
 	}
 }
 
-// "Zed" matches nobody. The error must list the managers so the model can retry.
+// Queries that match nobody (including prefixes of manager_id or sleeper_user_id, which only
+// match on exact equality). The error must list the managers so the model can retry.
 func TestResolveManagerNotFound(t *testing.T) {
 	cs := connectFixture(t)
 
-	res := callResolve(t, cs, "Zed")
-	if !res.IsError {
-		t.Fatalf("IsError = false, want true")
-	}
-	text := resultText(res)
-	for _, name := range []string{"Zed", "Chris", "Daniel", "Dave", "Michael"} {
-		if !strings.Contains(text, name) {
-			t.Errorf("error text %q does not mention %q", text, name)
-		}
+	for _, query := range []string{"Zed", "mgr", "mgr_", "u_"} {
+		t.Run(query, func(t *testing.T) {
+			res := callResolve(t, cs, query)
+			if !res.IsError {
+				t.Fatalf("IsError = false, want true; result: %s", resultText(res))
+			}
+			text := resultText(res)
+			for _, name := range []string{query, "Chris", "Daniel", "Dave", "Michael"} {
+				if !strings.Contains(text, name) {
+					t.Errorf("error text %q does not mention %q", text, name)
+				}
+			}
+		})
 	}
 }
 
