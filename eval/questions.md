@@ -176,11 +176,26 @@ The rerun after the text-box fix (`17e93c5`) extracts the same 12,361 bytes: the
 has no text boxes.
 
 ## 15. Keeper history and waiver overbids
-**Tool chain:** none
+Run on 2026-12-14 after `09635b5` (S1), same data, with a throwaway Node stdio client.
 
-❌ **Not answerable yet.** The fixture has expected values for these (Sam Keeper kept twice, Dave
-overbid 8 on Wade Waiver), but the tools are stretch tickets S1 (`get_keeper_history`) and S2
-(`get_waiver_activity`), which aren't built.
+### 15a. Who has been kept more than once? What did mikemountain keep?
+**Tool chain:** `get_keeper_history(player: "Lamar Jackson")`, `get_keeper_history(manager: "mikemountain")`
+
+✅ The fixture equivalent is Sam Keeper, kept by Michael in 2025 and 2026 (57.0 and 65.0 points).
+In the real league, **Lamar Jackson was kept 3 times**: 2021 by CMPunk019 (round 5, 125.86 points
+in 5 weeks with that roster), then 2022 and 2023 by mikemountain (round 4, 231.08; round 3, 320.22).
+`player: "Jackson"` gives the same answer, because only one kept player has that name.
+
+mikemountain made **6 keeper picks**: Mark Andrews 2021 (round 13), Lamar Jackson 2022 and 2023,
+C.J. Stroud 2024 (round 9), Jaxon Smith-Njigba 2025 (round 7, 319.0) and 2026 (round 6, 278.16
+through week 13).
+
+With no filters, the league has **69 keeper picks** (2021 on; none in 2019). The tool shows the
+first 25 with `truncated: true` and the note "keepers shows the first 25 of 69 keeper picks".
+
+### 15b. Waiver overbids
+❌ **Not answerable yet.** The fixture expects Dave to have overbid by 8 on Wade Waiver, but that
+needs stretch ticket S2 (`get_waiver_activity`), which isn't built.
 
 ---
 
@@ -193,6 +208,10 @@ overbid 8 on Wade Waiver), but the tools are stretch tickets S1 (`get_keeper_his
 | `resolve_manager(name: "Zed")` | `IsError` listing the 13 managers |
 | `query_game_splits(manager: "mikemountain", opponent: "Mike")` (rerun) | `IsError`: "opponent "Mike" is the same manager as manager "mikemountain" (mikemountain): omit opponent to see every game, or name someone else" |
 | `resolve_manager(name: "3")` / `resolve_manager(name: "10")` (Bug 2 rerun) | `IsError` listing the 13 managers (numeric ID prefixes no longer match) |
+| `get_keeper_history(player: "Ja")` (S1) | `IsError` listing 6 kept players with their ids (Ja'Marr Chase … Lamar Jackson) |
+| `get_keeper_history(player: "Patrick Mahomes")` (S1) | `IsError`: never kept or misspelt, listing the first 25 of 43 kept players "and 18 more" |
+| `get_keeper_history(manager: "j")` (S1) | `IsError`: matches jasmin and joecarrigan |
+| `get_keeper_history(manager: "mikemountain", player: "Derrick Henry")` (S1) | Not an error: 0 rows, note "mikemountain never kept Derrick Henry" |
 
 ## Also seen
 - `query_game_splits(manager: "mikemountain", scope: "playoffs")`: **9-0** in winners-bracket games
